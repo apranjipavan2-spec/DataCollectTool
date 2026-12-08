@@ -314,12 +314,30 @@ export function ExportDialog({ datasetId, tables, results, annotationsMap = {}, 
     return !!(res && res.rows.length > 0);
   });
 
-  const handleExport = async () => {
+  // Pinned (starred) tables — used by the "Export Starred" one-click button
+  // below, which selects every starred table (+ its chart, if any) and
+  // exports immediately without a separate manual selection step.
+  const starredTables = tables.filter(t => t.pinned);
+
+  const exportStarred = () => {
+    const starredIds = new Set(starredTables.map(t => t.id));
+    const starredChartIds = new Set(starredTables.filter(t => {
+      const cc = t.chartConfig;
+      return !!(cc && cc.xField && (cc.yFields?.length || 0) > 0);
+    }).map(t => t.id));
+    setSelectedTables(starredIds);
+    setSelectedCharts(starredChartIds);
+    handleExport(starredIds, starredChartIds);
+  };
+
+  const handleExport = async (tableIds?: Set<string>, chartIds?: Set<string>) => {
+    const useTables = tableIds || selectedTables;
+    const useCharts = chartIds || selectedCharts;
     setExporting(true);
     setError('');
     setResultMsg(null);
     try {
-      const selectedT = tables.filter(t => selectedTables.has(t.id));
+      const selectedT = tables.filter(t => useTables.has(t.id));
       // Charts honour `selectedCharts` independently — and only the docx
       // pipeline knows how to embed images today.
       const formatEmbedsCharts = format === 'docx';
@@ -327,7 +345,7 @@ export function ExportDialog({ datasetId, tables, results, annotationsMap = {}, 
       const chartOnlyIds: string[] = [];
       if (formatEmbedsCharts) {
         const chartTargets = tables.filter(t =>
-          selectedCharts.has(t.id) &&
+          useCharts.has(t.id) &&
           t.chartConfig && t.chartConfig.xField &&
           (t.chartConfig.yFields?.length || 0) > 0
         );
@@ -335,7 +353,7 @@ export function ExportDialog({ datasetId, tables, results, annotationsMap = {}, 
           const t = chartTargets[i];
           setResultMsg(`Rendering chart ${i + 1} of ${chartTargets.length}: ${t.title || t.name}`);
           chartFieldsByTable[t.id] = await renderChartFor(t);
-          if (!selectedTables.has(t.id) && chartFieldsByTable[t.id]?.chart_image) {
+          if (!useTables.has(t.id) && chartFieldsByTable[t.id]?.chart_image) {
             chartOnlyIds.push(t.id);
           }
         }
@@ -805,6 +823,13 @@ export function ExportDialog({ datasetId, tables, results, annotationsMap = {}, 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <label>Tables to Export</label>
               <div style={{ display: 'flex', gap: 8 }}>
+                {starredTables.length > 0 && (
+                  <button className="btn-secondary" style={{ padding: '2px 10px', fontSize: 11, color: '#f59e0b' }}
+                    disabled={exporting} onClick={exportStarred}
+                    title="Select and export every starred (★) table, plus its chart if attached">
+                    ★ Export All Starred
+                  </button>
+                )}
                 <button className="btn-secondary" style={{ padding: '2px 10px', fontSize: 11 }}
                   onClick={() => setSelectedTables(new Set(tables.filter(t => results.get(t.id)?.rows?.length).map(t => t.id)))}>
                   Select All
@@ -1049,7 +1074,7 @@ export function ExportDialog({ datasetId, tables, results, annotationsMap = {}, 
             📋 Copy to Clipboard
           </button>
           <button className="btn-secondary" onClick={onClose}>Close</button>
-          <button className="btn-primary" onClick={handleExport}
+          <button className="btn-primary" onClick={() => handleExport()}
             disabled={exporting || (selectedTables.size === 0 && !(format === 'docx' && selectedCharts.size > 0))}>
             {exporting ? 'Exporting...' : (() => {
               const tParts: string[] = [];
@@ -1068,7 +1093,7 @@ export function ExportDialog({ datasetId, tables, results, annotationsMap = {}, 
         position: 'fixed', left: -100000, top: -100000,
         pointerEvents: 'none', visibility: 'hidden',
       }}>
-        {tables.filter(t => selectedCharts.has(t.id) && t.chartConfig && t.chartConfig.xField).map(t => {
+        {tables.filter(t => t.chartConfig && t.chartConfig.xField && (t.chartConfig.yFields?.length || 0) > 0).map(t => {
           const cc = t.chartConfig!;
           const res = results.get(t.id);
           if (!res) return null;

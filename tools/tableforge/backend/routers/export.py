@@ -835,23 +835,28 @@ async def export_word(config: ExportConfig):
         table.alignment = WD_TABLE_ALIGNMENT.CENTER
         table.autofit = False
 
-        # Column widths: use pixel-scale weights (same scale as preview)
+        # Column widths: use pixel-scale weights (same scale as preview).
+        # Only stretch to the full page width when content actually needs it —
+        # otherwise a narrow table (few short columns) was always being forced
+        # to span the whole page, padding every cell out with blank space.
         page_width_emu = section.page_width - section.left_margin - section.right_margin
         col_px = _col_pixel_widths(t)
 
         total_px = sum(col_px) or 1
+        natural_width_emu = int(Cm(_estimate_table_width_cm(t)))
+        table_width_emu = min(page_width_emu, natural_width_emu) or page_width_emu
         for ci in range(len(headers)):
             if ci < len(table.columns) and ci < len(col_px):
-                table.columns[ci].width = int(page_width_emu * col_px[ci] / total_px)
+                table.columns[ci].width = int(table_width_emu * col_px[ci] / total_px)
 
         def _style_header_cell(cell, text, align=header_align, col_name=None):
             cell.text = ""
             p = cell.paragraphs[0]
             p.alignment = align_map.get(align, WD_ALIGN_PARAGRAPH.CENTER)
             pf = p.paragraph_format
-            pf.space_before = Pt(1)
-            pf.space_after = Pt(1)
-            pf.line_spacing = Pt(HEADER_SIZE + 2)
+            pf.space_before = Pt(0)
+            pf.space_after = Pt(0)
+            pf.line_spacing = Pt(HEADER_SIZE)
             run = p.add_run(str(text))
             fmt = hdr_fmt_map.get(col_name) if col_name else None
             if fmt:
@@ -870,7 +875,7 @@ async def export_word(config: ExportConfig):
                 run.font.name = BODY_FONT
                 run.font.color.rgb = _hex_to_rgb(header_tc) or RGBColor(0xFF, 0xFF, 0xFF)
                 _set_cell_shading(cell, header_bg)
-            _set_cell_margin(cell, top=20, bottom=20, left=CELL_MARGIN, right=CELL_MARGIN)
+            _set_cell_margin(cell, top=10, bottom=10, left=CELL_MARGIN, right=CELL_MARGIN)
             cell.vertical_alignment = 1  # CENTER
 
         if has_multi_level:
@@ -903,7 +908,7 @@ async def export_word(config: ExportConfig):
                 _style_header_cell(table.rows[0].cells[ci], h, col_name=h)
 
         for hr_idx in range(header_row_count):
-            _set_row_height(table.rows[hr_idx], HEADER_SIZE + 6)
+            _set_row_height(table.rows[hr_idx], HEADER_SIZE + 2)
 
         ann_lookup = {}
         ann_list = []
@@ -946,16 +951,16 @@ async def export_word(config: ExportConfig):
                 cell.text = ""
                 p = cell.paragraphs[0]
                 pf = p.paragraph_format
-                pf.space_before = Pt(1)
-                pf.space_after = Pt(1)
-                pf.line_spacing = Pt(BODY_SIZE + 2)
+                pf.space_before = Pt(0)
+                pf.space_after = Pt(0)
+                pf.line_spacing = Pt(BODY_SIZE)
                 is_val_col = ci >= num_row_fields
                 p.alignment = align_map.get(cell_align if is_val_col else row_label_align, WD_ALIGN_PARAGRAPH.LEFT)
 
                 run = p.add_run(str(display))
                 run.font.size = Pt(BODY_SIZE)
                 run.font.name = BODY_FONT
-                _set_cell_margin(cell, top=20, bottom=20, left=CELL_MARGIN, right=CELL_MARGIN)
+                _set_cell_margin(cell, top=10, bottom=10, left=CELL_MARGIN, right=CELL_MARGIN)
 
                 if is_grand:
                     run.bold = True
@@ -1072,7 +1077,7 @@ async def export_pdf(config: ExportConfig):
     # Build HTML
     html_parts = ["""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
     @page { size: %s; margin: 1cm; }
-    body { font-family: Segoe UI, Arial, sans-serif; font-size: 11px; margin: 20px; }""" % _page_size + """
+    body { font-family: Segoe UI, Arial, sans-serif; font-size: 11px; margin: 0; }""" % _page_size + """
     h1 { font-size: 20px; margin-bottom: 4px; }
     h2 { font-size: 14px; margin-bottom: 2px; color: #333; }
     .subtitle { font-size: 11px; color: #666; margin-bottom: 12px; }
