@@ -26,7 +26,7 @@
 
   "mcp": { "autoRegister": true },
 
-  "strategy": "hot-cold",
+  "strategy": "index",
   "hotCommits": 10,
 
   "depMap": true,
