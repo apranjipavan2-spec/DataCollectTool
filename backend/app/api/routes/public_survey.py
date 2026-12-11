@@ -61,13 +61,21 @@ def _rate_limit(token: str, request: Request, limit: int = 10) -> None:
     """Hourly count cap (used by recovery). Kept for bulk endpoints."""
     client_ip = request.client.host if request.client else "unknown"
     r = _get_redis()
-    if r:
+    if not r:
+        return
+    try:
         rl_key = f"rl:pub:{token}:{client_ip}"
         count = r.incr(rl_key)
         if count == 1:
             r.expire(rl_key, 3600)
         if count > limit:
             raise HTTPException(status_code=429, detail="Too many submissions. Please try again later.")
+    except HTTPException:
+        raise
+    except Exception:
+        # Redis unreachable — never let a broken rate limiter block a real
+        # submission from a respondent in the field (fail open, like rate_limit.py).
+        logger.warning("Public survey rate limit check failed (Redis down?) for token %s", token)
 
 
 def _throttle_interval(key: str, request: Request, seconds: int = 15) -> None:
@@ -79,7 +87,9 @@ def _throttle_interval(key: str, request: Request, seconds: int = 15) -> None:
     """
     client_ip = request.client.host if request.client else "unknown"
     r = _get_redis()
-    if r:
+    if not r:
+        return
+    try:
         rl_key = f"rl:pubint:{key}:{client_ip}"
         # SET NX EX succeeds only if no submission from this IP in the last window.
         allowed = r.set(rl_key, "1", nx=True, ex=seconds)
@@ -88,6 +98,12 @@ def _throttle_interval(key: str, request: Request, seconds: int = 15) -> None:
                 status_code=429,
                 detail="Please wait a few seconds before submitting again — your response is saved and will send automatically.",
             )
+    except HTTPException:
+        raise
+    except Exception:
+        # Redis unreachable — never let a broken throttle block a real
+        # submission from a respondent in the field (fail open, like rate_limit.py).
+        logger.warning("Public survey throttle check failed (Redis down?) for key %s", key)
 
 
 def _persist_submission(db: Session, form: Form, data_json: dict, local_id: str | None):
