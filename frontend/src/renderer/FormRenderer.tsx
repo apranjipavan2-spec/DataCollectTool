@@ -149,9 +149,16 @@ export default function FormRenderer({ schema, onSave, onSubmit, onSubmitAndDown
     id: uuidv4(), formVersion: schema.version,
     values: seedAutoNow(schema), gpsOpen: null, gpsSubmit: null, status: 'draft', startedAt: new Date().toISOString(),
   })
+  // No consent notice configured → the purpose gate is never shown (see
+  // `consentGiven` init above), so `draft.consentPurposes` is never set.
+  // Treating that as "everything declined" silently dropped every
+  // photo/audio/gps question from any form without a consent notice.
+  // Nothing can be declined if the respondent was never asked.
   const declinedPurposes = useMemo(
-    () => new Set(relevantPurposes.filter(p => !(draft.consentPurposes?.[p]))),
-    [relevantPurposes, draft.consentPurposes],
+    () => hasNotice
+      ? new Set(relevantPurposes.filter(p => !(draft.consentPurposes?.[p])))
+      : new Set<string>(),
+    [hasNotice, relevantPurposes, draft.consentPurposes],
   )
   const [page, setPage]       = useState(0)
   const [errors, setErrors]   = useState<Record<string, string>>({})
