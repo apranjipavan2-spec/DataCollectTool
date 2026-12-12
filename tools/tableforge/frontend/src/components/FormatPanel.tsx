@@ -784,6 +784,24 @@ export function FormatPanel({ table, onUpdate }: Props) {
               <Toggle label="Auto color scale on every value column (red/yellow/green, on by default)"
                 checked={table.auto_conditional_format !== false}
                 onChange={v => onUpdate({ auto_conditional_format: v })} />
+              {table.auto_conditional_format !== false && (
+                <Row>
+                  <Field label="Style">
+                    <select value={table.auto_conditional_format_style || 'stripe'} className="fp-select"
+                      onChange={e => onUpdate({ auto_conditional_format_style: e.target.value as any })}>
+                      <option value="stripe">Left-edge stripe (subtle)</option>
+                      <option value="fill">Full-cell fill (bold)</option>
+                    </select>
+                  </Field>
+                  {(table.auto_conditional_format_style || 'stripe') === 'stripe' && (
+                    <Field label="Stripe width (px)">
+                      <input type="number" min={2} max={24} value={table.auto_conditional_format_width ?? 4}
+                        className="fp-input fp-input-sm"
+                        onChange={e => onUpdate({ auto_conditional_format_width: parseInt(e.target.value, 10) || 4 })} />
+                    </Field>
+                  )}
+                </Row>
+              )}
               {table.values.length === 0 ? (
                 <p className="fp-hint">Add value fields first for custom rules</p>
               ) : (
@@ -924,6 +942,23 @@ function ConditionalFormatRule({ cf, valueFields, onChange, onRemove }: {
               </Field>
               <Toggle label="Mid" checked={cf.use_mid ?? false}
                 onChange={v => onChange({ ...cf, use_mid: v })} />
+            </Row>
+          )}
+          {cf.type === 'color_scale' && (
+            <Row>
+              <Field label="Style">
+                <select value={cf.display_style || 'stripe'} className="fp-select"
+                  onChange={e => onChange({ ...cf, display_style: e.target.value as any })}>
+                  <option value="stripe">Left-edge stripe (subtle)</option>
+                  <option value="fill">Full-cell fill (bold)</option>
+                </select>
+              </Field>
+              {(cf.display_style || 'stripe') === 'stripe' && (
+                <Field label="Stripe width (px)">
+                  <input type="number" min={2} max={24} value={cf.stripe_width ?? 4} className="fp-input fp-input-sm"
+                    onChange={e => onChange({ ...cf, stripe_width: parseInt(e.target.value, 10) || 4 })} />
+                </Field>
+              )}
             </Row>
           )}
           {cf.type === 'rule' && (

@@ -263,12 +263,14 @@ export function LivePreview({ result, loading, error, title, subtitle, datasetId
         if (val === null) return {};
         if (cf.type === 'color_scale') {
           const t = (val - colMin) / colRange;
-          const stripe = cf.use_mid
+          const mixed = cf.use_mid
             ? interpolateTriColor(cf.min_color || '#ff4444', cf.mid_color || '#ffff00', cf.max_color || '#44bb44', t)
             : interpolateColor(cf.min_color || '#ff4444', cf.max_color || '#44bb44', t);
-          // Left-edge color indicator only — text keeps its normal theme color,
-          // so it never has to fight a bright fill for contrast.
-          return { boxShadow: `inset 4px 0 0 0 ${stripe}` };
+          if (cf.display_style === 'fill') {
+            return { background: mixed, color: getContrastColor(mixed) };
+          }
+          const w = cf.stripe_width ?? 4;
+          return { boxShadow: `inset ${w}px 0 0 0 ${mixed}` };
         }
         if (cf.type === 'data_bar') {
           const pct = Math.max(0, Math.min(100, ((val - colMin) / colRange) * 100));
@@ -297,6 +299,8 @@ export function LivePreview({ result, loading, error, title, subtitle, datasetId
     // numeric value column without an explicit rule above (explicit rules always win).
     // Reads through "value\n(pct%)" combo-formatted cells to the leading number.
     if (tableConfig?.auto_conditional_format !== false) {
+      const autoStyle = tableConfig?.auto_conditional_format_style || 'stripe';
+      const autoWidth = tableConfig?.auto_conditional_format_width ?? 4;
       for (let colIdx = numRowFields; colIdx < result.headers.length; colIdx++) {
         if (appliers.has(colIdx)) continue;
         const colVals = displayRows
@@ -311,15 +315,19 @@ export function LivePreview({ result, loading, error, title, subtitle, datasetId
         appliers.set(colIdx, (rawVal: any): React.CSSProperties => {
           const val = numericOf(rawVal);
           if (val === null) return {};
-          // Muted red/yellow/green, shown as a thin left-edge stripe rather than a
+          if (autoStyle === 'fill') {
+            const mixed = interpolateTriColor('#f8696b', '#ffeb84', '#63be7b', (val - colMin) / colRange);
+            return { background: mixed, color: getContrastColor(mixed) };
+          }
+          // Muted red/yellow/green, shown as a left-edge stripe rather than a
           // full-cell fill — a full bright fill fought the text for contrast.
           const stripe = interpolateTriColor('#d9736f', '#d9c35e', '#5fa876', (val - colMin) / colRange);
-          return { boxShadow: `inset 4px 0 0 0 ${stripe}` };
+          return { boxShadow: `inset ${autoWidth}px 0 0 0 ${stripe}` };
         });
       }
     }
     return appliers;
-  }, [tableConfig?.conditional_formats, tableConfig?.auto_conditional_format, numRowFields, displayRows, result, headerRenames]);
+  }, [tableConfig?.conditional_formats, tableConfig?.auto_conditional_format, tableConfig?.auto_conditional_format_style, tableConfig?.auto_conditional_format_width, numRowFields, displayRows, result, headerRenames]);
 
   // ─── Hooks that USED to live after early returns ───
   // These MUST run on every render (regardless of loading/error/empty state) so
@@ -1007,6 +1015,11 @@ function interpolateColor(c1: string, c2: string, t: number): string {
 function interpolateTriColor(c1: string, c2: string, c3: string, t: number): string {
   if (t <= 0.5) return interpolateColor(c1, c2, t * 2);
   return interpolateColor(c2, c3, (t - 0.5) * 2);
+}
+function getContrastColor(hex: string): string {
+  const [r, g, b] = hexToRgb(hex);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.5 ? '#000000' : '#ffffff';
 }
 function checkRule(val: number, cf: ConditionalFormat, sorted: number[]): boolean {
   const v1 = cf.rule_value ?? 0;

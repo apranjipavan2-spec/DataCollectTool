@@ -65,6 +65,8 @@ export interface ConditionalFormat {
   mid_color?: string;
   max_color?: string;
   use_mid?: boolean;
+  display_style?: 'fill' | 'stripe';  // 'fill' = full-cell background + auto contrast text; 'stripe' (default) = thin left-edge color indicator, text untouched
+  stripe_width?: number;              // px width of the left-edge indicator when display_style is 'stripe'; default 4
   // data bar
   bar_color?: string;
   // icon set
@@ -171,6 +173,8 @@ export interface TableConfig {
   // Conditional formatting
   conditional_formats?: ConditionalFormat[];
   auto_conditional_format?: boolean;  // default red/yellow/green color scale on every numeric value column; default true (unset = on)
+  auto_conditional_format_style?: 'fill' | 'stripe';  // default 'stripe'
+  auto_conditional_format_width?: number;             // px width of the left-edge indicator in 'stripe' style; default 4
   // Auto table numbering
   auto_number?: boolean;
   table_number_prefix?: string;
