@@ -250,16 +250,17 @@ export function LivePreview({ result, loading, error, title, subtitle, datasetId
       if (colIdx < 0) return;
       const colVals = displayRows
         .filter(row => String(row[0]) !== 'Grand Total')
-        .map(row => row[colIdx])
-        .filter(v => typeof v === 'number');
+        .map(row => numericOf(row[colIdx]))
+        .filter((v): v is number => v !== null);
       if (colVals.length === 0) return;
       const colMin = Math.min(...colVals);
       const colMax = Math.max(...colVals);
       const colRange = colMax - colMin || 1;
       const sorted = [...colVals].sort((a, b) => a - b);
 
-      appliers.set(colIdx, (val: any): React.CSSProperties => {
-        if (typeof val !== 'number') return {};
+      appliers.set(colIdx, (rawVal: any): React.CSSProperties => {
+        const val = numericOf(rawVal);
+        if (val === null) return {};
         if (cf.type === 'color_scale') {
           const t = (val - colMin) / colRange;
           const bg = cf.use_mid
@@ -293,20 +294,22 @@ export function LivePreview({ result, loading, error, title, subtitle, datasetId
 
     // Default on: Excel-style red/yellow/green color scale, column-wise, for every
     // numeric value column without an explicit rule above (explicit rules always win).
+    // Reads through "value\n(pct%)" combo-formatted cells to the leading number.
     if (tableConfig?.auto_conditional_format !== false) {
       for (let colIdx = numRowFields; colIdx < result.headers.length; colIdx++) {
         if (appliers.has(colIdx)) continue;
         const colVals = displayRows
           .filter(row => String(row[0]) !== 'Grand Total')
-          .map(row => row[colIdx])
-          .filter(v => typeof v === 'number');
+          .map(row => numericOf(row[colIdx]))
+          .filter((v): v is number => v !== null);
         if (colVals.length < 2) continue;
         const colMin = Math.min(...colVals);
         const colMax = Math.max(...colVals);
         if (colMax === colMin) continue;
         const colRange = colMax - colMin;
-        appliers.set(colIdx, (val: any): React.CSSProperties => {
-          if (typeof val !== 'number') return {};
+        appliers.set(colIdx, (rawVal: any): React.CSSProperties => {
+          const val = numericOf(rawVal);
+          if (val === null) return {};
           const bg = interpolateTriColor('#f8696b', '#ffeb84', '#63be7b', (val - colMin) / colRange);
           return { background: bg, color: getContrastColor(bg) };
         });
@@ -970,6 +973,19 @@ function DrillDownModal({ drillDown, onClose }: {
   );
 }
 
+// Extracts the leading number from a cell, including combo-formatted cells
+// like "7\n(7.00%)" (value + parenthetical % baked into one string server-side).
+function numericOf(v: any): number | null {
+  if (typeof v === 'number') return v;
+  if (typeof v === 'string') {
+    const m = v.match(/^-?[\d,]+(\.\d+)?/);
+    if (m) {
+      const n = parseFloat(m[0].replace(/,/g, ''));
+      return isNaN(n) ? null : n;
+    }
+  }
+  return null;
+}
 function hexToRgb(hex: string): [number, number, number] {
   const h = hex.replace('#', '');
   const r = parseInt(h.substring(0, 2), 16);
