@@ -1318,8 +1318,26 @@ function FormatRibbon({ table, onUpdate, columns = [], onColumnTypeChange }: {
         {openDrop === 'rules' && t && (
           <FDrop width={310}>
             <FTitle>Conditional Formatting</FTitle>
+            <FToggle label="Auto color scale (red/yellow/green, on by default)"
+              checked={t.auto_conditional_format !== false}
+              onChange={v => onUpdate({ auto_conditional_format: v })} />
+            {t.auto_conditional_format !== false && (
+              <div className="fdrop-row" style={{ gap: 8, marginTop: 6, marginBottom: 10 }}>
+                <select value={t.auto_conditional_format_style || 'stripe'} className="fdrop-select" style={{ flex: 1 }}
+                  onChange={e => onUpdate({ auto_conditional_format_style: e.target.value as any })}>
+                  <option value="stripe">Left-edge stripe</option>
+                  <option value="fill">Full-cell fill</option>
+                </select>
+                {(t.auto_conditional_format_style || 'stripe') === 'stripe' && (
+                  <input type="number" min={2} max={24} value={t.auto_conditional_format_width ?? 4}
+                    className="fdrop-select" style={{ width: 56 }}
+                    title="Stripe width (px)"
+                    onChange={e => onUpdate({ auto_conditional_format_width: parseInt(e.target.value, 10) || 4 })} />
+                )}
+              </div>
+            )}
             {t.values.length === 0
-              ? <p className="fdrop-hint">Add value fields first</p>
+              ? <p className="fdrop-hint">Add value fields first for custom rules</p>
               : <>
                   {(t.conditional_formats || []).map((cf, i) => (
                     <div key={cf.id} className="fdrop-cf-block">
@@ -1368,6 +1386,28 @@ function FormatRibbon({ table, onUpdate, columns = [], onColumnTypeChange }: {
                                 onUpdate({ conditional_formats: arr });
                               }} />
                           </div>
+                        </div>
+                      )}
+                      {cf.type === 'color_scale' && (
+                        <div className="fdrop-row" style={{ gap: 8, marginTop: 8 }}>
+                          <select value={cf.display_style || 'stripe'} className="fdrop-select" style={{ flex: 1 }}
+                            onChange={e => {
+                              const arr = [...(t.conditional_formats || [])];
+                              arr[i] = { ...arr[i], display_style: e.target.value as any };
+                              onUpdate({ conditional_formats: arr });
+                            }}>
+                            <option value="stripe">Left-edge stripe</option>
+                            <option value="fill">Full-cell fill</option>
+                          </select>
+                          {(cf.display_style || 'stripe') === 'stripe' && (
+                            <input type="number" min={2} max={24} value={cf.stripe_width ?? 4}
+                              className="fdrop-select" style={{ width: 56 }} title="Stripe width (px)"
+                              onChange={e => {
+                                const arr = [...(t.conditional_formats || [])];
+                                arr[i] = { ...arr[i], stripe_width: parseInt(e.target.value, 10) || 4 };
+                                onUpdate({ conditional_formats: arr });
+                              }} />
+                          )}
                         </div>
                       )}
                     </div>
