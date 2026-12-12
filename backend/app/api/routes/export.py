@@ -117,6 +117,10 @@ def _build_rows(subs: list, enumerator_map: dict, form_schema: dict | None = Non
     from app.api.routes.submissions import _respondent_fields, _identifier_fields, _respondent_label
     respondent_fields = _respondent_fields(form_schema or {}, _identifier_fields(form_schema or {}))
 
+    # Only emit GPS columns when the form actually has a GPS question — otherwise
+    # every export carries 6 always-empty gps_* columns for forms that never ask for it.
+    has_gps_field = any(c.startswith("gps_") for c in _meta_columns(form_schema))
+
     rows = []
     for s in subs:
         flat = _flatten(decrypt_identifiers(s.data_json or {}, form_schema))
@@ -127,16 +131,19 @@ def _build_rows(subs: list, enumerator_map: dict, form_schema: dict | None = Non
             "enumerator_name": enumerator_map.get(s.enumerator_id, ""),
             "form_version": s.form_version or "",
             "status": s.status or "",
-            "gps_open_lat": (s.gps_open or {}).get("lat"),
-            "gps_open_lng": (s.gps_open or {}).get("lng"),
-            "gps_open_accuracy": (s.gps_open or {}).get("accuracy"),
-            "gps_submit_lat": (s.gps_submit or {}).get("lat"),
-            "gps_submit_lng": (s.gps_submit or {}).get("lng"),
-            "gps_submit_accuracy": (s.gps_submit or {}).get("accuracy"),
-            "local_created_at": str(s.local_created_at) if s.local_created_at else "",
-            "server_received_at": str(s.server_received_at) if s.server_received_at else "",
-            **flat,
         }
+        if has_gps_field:
+            row.update({
+                "gps_open_lat": (s.gps_open or {}).get("lat"),
+                "gps_open_lng": (s.gps_open or {}).get("lng"),
+                "gps_open_accuracy": (s.gps_open or {}).get("accuracy"),
+                "gps_submit_lat": (s.gps_submit or {}).get("lat"),
+                "gps_submit_lng": (s.gps_submit or {}).get("lng"),
+                "gps_submit_accuracy": (s.gps_submit or {}).get("accuracy"),
+            })
+        row["local_created_at"] = str(s.local_created_at) if s.local_created_at else ""
+        row["server_received_at"] = str(s.server_received_at) if s.server_received_at else ""
+        row.update(flat)
         rows.append(row)
     return rows
 
@@ -147,6 +154,32 @@ _META_COLUMNS = [
     "gps_submit_lat", "gps_submit_lng", "gps_submit_accuracy",
     "local_created_at", "server_received_at",
 ]
+
+
+def _meta_columns(form_schema: dict | None) -> list[str]:
+    """_META_COLUMNS, minus the gps_* columns when the form has no GPS question."""
+    has_gps_field = any(
+        f.get("type") == "gps"
+        for sec in (form_schema or {}).get("sections", [])
+        for f in sec.get("fields", [])
+    )
+    if has_gps_field:
+        return _META_COLUMNS
+    return [c for c in _META_COLUMNS if not c.startswith("gps_")]
+
+
+def _order_columns(present_keys: list[str], meta_cols: list[str], schema_fields: list[str]) -> list[str]:
+    """Column order for an export: fixed meta columns, then questions in
+    questionnaire order, then any leftover data_json keys not in the current
+    schema (e.g. repeat-group sub-fields, or a question removed since some
+    exported submissions were collected) in their original first-seen order —
+    never left in arbitrary dict order."""
+    present = set(present_keys)
+    ordered = [c for c in meta_cols if c in present]
+    ordered += [f for f in schema_fields if f in present and f not in meta_cols]
+    seen = set(ordered)
+    ordered += [k for k in present_keys if k not in seen]
+    return ordered
 
 
 def _sanitize_stata_colname(name: str) -> str:
@@ -262,11 +295,11 @@ def export_csv(
     date_from: Optional[datetime] = Query(None),
     date_to: Optional[datetime] = Query(None),
     status: Optional[str] = Query(None),
-    labels: bool = Query(False, description="Use field labels as column headers and decode choice values"),
+    labels: bool = Query(True, description="Use field labels as column headers and decode choice values"),
     user: dict = Depends(require_supervisor),
     db: Session = Depends(get_db),
 ):
-    """Export submissions as CSV. ?labels=true for human-readable headers + decoded values."""
+    """Export submissions as CSV. Human-readable headers + decoded choice values by default; ?labels=false for raw field codes/values."""
     form = db.query(Form).filter(
         Form.id == form_id, Form.tenant_id == user["tenant_id"]
     ).first()
@@ -282,33 +315,38 @@ def export_csv(
         # No submissions matched — still emit every question as a column so
         # the file shows the form's full structure instead of looking empty/broken.
         schema_fields = _all_schema_field_names(form.json_schema or {})
-        all_keys = _META_COLUMNS + [f for f in schema_fields if f not in _META_COLUMNS]
+        meta_cols = _meta_columns(form.json_schema)
+        all_keys = meta_cols + [f for f in schema_fields if f not in meta_cols]
         if labels:
             id_to_label, _ = _build_label_maps(form.json_schema or {})
             all_keys = [id_to_label.get(k, k) for k in all_keys]
         buf = io.StringIO()
         csv.DictWriter(buf, fieldnames=all_keys).writeheader()
         buf.seek(0)
-        fname = f"{form.title}{'_labelled' if labels else ''}.csv"
+        fname = f"{form.title}{'_raw' if not labels else ''}.csv"
         return StreamingResponse(
             iter([buf.getvalue()]),
             media_type="text/csv",
             headers={"Content-Disposition": f'attachment; filename="{fname}"'},
         )
 
-    if labels:
-        id_to_label, id_to_options = _build_label_maps(form.json_schema or {})
-        rows = _decode_row_values(rows, id_to_options)
-        # Remap row keys → labels
-        rows = [{id_to_label.get(k, k): v for k, v in row.items()} for row in rows]
-
-    all_keys: list[str] = []
+    present_keys: list[str] = []
     seen: set[str] = set()
     for row in rows:
         for k in row:
             if k not in seen:
-                all_keys.append(k)
+                present_keys.append(k)
                 seen.add(k)
+    schema_fields = _all_schema_field_names(form.json_schema or {})
+    meta_cols = _meta_columns(form.json_schema)
+    all_keys = _order_columns(present_keys, meta_cols, schema_fields)
+
+    if labels:
+        id_to_label, id_to_options = _build_label_maps(form.json_schema or {})
+        rows = _decode_row_values(rows, id_to_options)
+        all_keys = [id_to_label.get(k, k) for k in all_keys]
+        # Remap row keys → labels
+        rows = [{id_to_label.get(k, k): v for k, v in row.items()} for row in rows]
 
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=all_keys, extrasaction="ignore")
@@ -316,7 +354,7 @@ def export_csv(
     writer.writerows(rows)
     buf.seek(0)
 
-    fname = f"{form.title}{'_labelled' if labels else ''}.csv"
+    fname = f"{form.title}{'_raw' if not labels else ''}.csv"
     return StreamingResponse(
         iter([buf.getvalue()]),
         media_type="text/csv",
@@ -938,11 +976,12 @@ def export_xlsx(
     date_from: Optional[datetime] = Query(None),
     date_to: Optional[datetime] = Query(None),
     status: Optional[str] = Query(None),
-    decode_values: bool = Query(False, description="Decode choice-field values to option labels; column headers stay as field codes"),
+    decode_values: bool = Query(False, description="Fast raw-header pandas path for tool integrations (Cleaner/Analyzer): decodes choice values but keeps field-code headers"),
+    labels: bool = Query(True, description="Use field labels as column headers and decode choice values (human download). Ignored when decode_values=true."),
     user: dict = Depends(require_supervisor),
     db: Session = Depends(get_db),
 ):
-    """Export submissions as a formatted Excel .xlsx workbook."""
+    """Export submissions as a formatted Excel .xlsx workbook. Human-readable headers + decoded choice values by default; ?labels=false for raw field codes/values."""
     try:
         import openpyxl
         from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -964,25 +1003,37 @@ def export_xlsx(
     rows_dicts = _build_rows(subs, enum_map, form.json_schema)
     _pad_missing_schema_fields(rows_dicts, form.json_schema)
 
-    if decode_values:
-        _, id_to_options = _build_label_maps(form.json_schema or {})
-        rows_dicts = _decode_row_values(rows_dicts, id_to_options)
+    use_labels = labels and not decode_values
 
-    # Build unified column list
-    all_keys: list[str] = []
+    # Build unified column list, in questionnaire order, before any label remap
+    present_keys: list[str] = []
     seen: set[str] = set()
     for row in rows_dicts:
         for k in row:
             if k not in seen:
-                all_keys.append(k)
+                present_keys.append(k)
                 seen.add(k)
+    schema_fields = _all_schema_field_names(form.json_schema or {})
+    meta_cols = _meta_columns(form.json_schema)
+    all_keys = _order_columns(present_keys, meta_cols, schema_fields)
+
+    if decode_values or use_labels:
+        id_to_label, id_to_options = _build_label_maps(form.json_schema or {})
+        rows_dicts = _decode_row_values(rows_dicts, id_to_options)
+        if use_labels:
+            rows_dicts = [{id_to_label.get(k, k): v for k, v in row.items()} for row in rows_dicts]
+            all_keys = [id_to_label.get(k, k) for k in all_keys]
 
     # No submissions yet? Still emit the form's structure — the standard metadata
     # columns plus each field from the schema — so the header row isn't empty. The
     # analyzer needs the columns to appear even before any data is collected.
     if not all_keys:
         schema_fields = _all_schema_field_names(form.json_schema or {})
-        all_keys = _META_COLUMNS + [f for f in schema_fields if f not in _META_COLUMNS]
+        meta_cols = _meta_columns(form.json_schema)
+        all_keys = meta_cols + [f for f in schema_fields if f not in meta_cols]
+        if use_labels:
+            id_to_label, _ = _build_label_maps(form.json_schema or {})
+            all_keys = [id_to_label.get(k, k) for k in all_keys]
         seen = set(all_keys)
 
     if decode_values:
@@ -1062,7 +1113,7 @@ def export_xlsx(
     wb.save(buf)
     buf.seek(0)
     safe_title = "".join(c for c in form.title if c.isalnum() or c in " _-")
-    filename = f"{safe_title}.xlsx"
+    filename = f"{safe_title}{'_raw' if not use_labels else ''}.xlsx"
 
     return StreamingResponse(
         buf,

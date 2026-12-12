@@ -729,6 +729,19 @@ export default function FieldEditor({ field, sections, onChange, onDelete }: Pro
     const options = (field.options ?? []).map((o, idx) => idx === i ? { ...o, [attr]: value } : o)
     onChange({ options })
   }
+  // Grouped cascade editor (single parent, the common case): check which of
+  // this field's options belong under one parent option at a time, instead of
+  // picking a parent value from a dropdown for every option one by one.
+  const setOptionsForParentValue = (attr: string, parentValue: string, selectedIdx: Set<number>) => {
+    const options = (field.options ?? []).map((o, idx) => {
+      const current = (o as Record<string, unknown>)[attr] as string | undefined
+      if (selectedIdx.has(idx)) return { ...o, [attr]: parentValue }
+      if (current === parentValue) return { ...o, [attr]: '' }
+      return o
+    })
+    onChange({ options })
+  }
+  const [cascadeFilter, setCascadeFilter] = useState('')
 
   const handleTypeChange = (newType: FieldType) => {
     if (newType === field.type) return
@@ -1000,7 +1013,61 @@ export default function FieldEditor({ field, sections, onChange, onDelete }: Pro
                   </Select>
                 )}
               </div>
-              {!!field.choiceFilter?.length && (field.options ?? []).length > 0 && (
+              {field.choiceFilter?.length === 1 && (field.options ?? []).length > 0 && (() => {
+                const cf = field.choiceFilter![0]
+                const parent = parentChoiceFields.find(p => p.name === cf.field)
+                const options = field.options ?? []
+                const filtered = cascadeFilter.trim()
+                  ? options.map((o, i) => ({ o, i })).filter(({ o }) => (o.label || o.value).toLowerCase().includes(cascadeFilter.trim().toLowerCase()))
+                  : options.map((o, i) => ({ o, i }))
+                return (
+                  <div className="space-y-3">
+                    {options.length > 6 && (
+                      <input
+                        className={inputCls}
+                        placeholder={`Search ${options.length} options…`}
+                        value={cascadeFilter}
+                        onChange={e => setCascadeFilter(e.target.value)}
+                      />
+                    )}
+                    {(parent?.options ?? []).map(po => {
+                      const assignedIdx = new Set(
+                        filtered.filter(({ o }) => ((o as Record<string, unknown>)[cf.attr] as string ?? '') === po.value).map(({ i }) => i)
+                      )
+                      const assignedCount = options.filter(o => ((o as Record<string, unknown>)[cf.attr] as string ?? '') === po.value).length
+                      return (
+                        <details key={po.value} className="border border-catalan-border rounded-lg px-3 py-2" open={!!cascadeFilter.trim()}>
+                          <summary className="text-xs font-medium text-catalan-text cursor-pointer flex items-center justify-between">
+                            <span>{po.label || po.value}</span>
+                            <span className="text-catalan-textMuted font-normal">{assignedCount} option{assignedCount === 1 ? '' : 's'}</span>
+                          </summary>
+                          <div className="mt-2 grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                            {filtered.map(({ o, i }) => {
+                              const checked = assignedIdx.has(i)
+                              return (
+                                <label key={i} className="flex items-center gap-1.5 text-xs text-catalan-text cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={e => {
+                                      const next = new Set(assignedIdx)
+                                      if (e.target.checked) next.add(i); else next.delete(i)
+                                      setOptionsForParentValue(cf.attr, po.value, next)
+                                    }}
+                                  />
+                                  <span className="truncate">{o.label || o.value || `Option ${i + 1}`}</span>
+                                </label>
+                              )
+                            })}
+                            {filtered.length === 0 && <p className="text-xs text-catalan-textMuted italic col-span-full">No options match "{cascadeFilter}".</p>}
+                          </div>
+                        </details>
+                      )
+                    })}
+                  </div>
+                )
+              })()}
+              {(field.choiceFilter?.length ?? 0) > 1 && (field.options ?? []).length > 0 && (
                 <div className="space-y-2">
                   {(field.options ?? []).map((opt, i) => (
                     <div key={i} className="flex flex-wrap gap-2 items-center text-xs bg-catalan-hover border border-catalan-border rounded-lg px-2.5 py-2">
