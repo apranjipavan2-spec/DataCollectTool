@@ -111,11 +111,18 @@ def _build_enumerator_map(db: Session, tenant_id: str) -> dict:
 
 def _build_rows(subs: list, enumerator_map: dict, form_schema: dict | None = None) -> list[dict]:
     """Convert submission ORM objects into flat dicts for export."""
+    # Respondent name — the Form Builder identifier field(s) if set, else a
+    # label/name guess (same logic the submissions list and media gallery
+    # use), so exports carry the same "who is this row" column as the UI.
+    from app.api.routes.submissions import _respondent_fields, _identifier_fields, _respondent_label
+    respondent_fields = _respondent_fields(form_schema or {}, _identifier_fields(form_schema or {}))
+
     rows = []
     for s in subs:
         flat = _flatten(decrypt_identifiers(s.data_json or {}, form_schema))
         row = {
             "submission_id": str(s.id),
+            "respondent": (_respondent_label(flat, respondent_fields) or "") if respondent_fields else "",
             "enumerator_id": str(s.enumerator_id) if s.enumerator_id else "",
             "enumerator_name": enumerator_map.get(s.enumerator_id, ""),
             "form_version": s.form_version or "",
@@ -135,7 +142,7 @@ def _build_rows(subs: list, enumerator_map: dict, form_schema: dict | None = Non
 
 
 _META_COLUMNS = [
-    "submission_id", "enumerator_id", "enumerator_name", "form_version",
+    "submission_id", "respondent", "enumerator_id", "enumerator_name", "form_version",
     "status", "gps_open_lat", "gps_open_lng", "gps_open_accuracy",
     "gps_submit_lat", "gps_submit_lng", "gps_submit_accuracy",
     "local_created_at", "server_received_at",
