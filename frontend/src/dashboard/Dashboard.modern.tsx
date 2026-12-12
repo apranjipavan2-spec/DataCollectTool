@@ -2316,25 +2316,25 @@ export default function Dashboard() {
                   </div>
                   {!isEnumerator && <div className="flex gap-2 flex-wrap ml-auto items-center" data-help-id="export-btn">
                     <InfoButton topicId="export-data" />
-                    <Button variant="secondary" size="sm" onClick={handleExport} disabled={exportingCsv} title="Raw field IDs">
+                    <Button variant="secondary" size="sm" onClick={handleExport} disabled={exportingCsv} title="CSV with human-readable question labels and decoded values">
                       {exportingCsv ? 'Exporting…' : '↓ CSV'}
                     </Button>
-                    <Button variant="secondary" size="sm" disabled={exportingCsv} title="CSV with human-readable field labels"
+                    <Button variant="secondary" size="sm" disabled={exportingCsv} title="CSV with raw field codes and option values (for re-import or scripting)"
                       onClick={async () => {
                         if (!filterForm) { toast.warning('Select a form to export'); return }
                         setExportingCsv(true)
                         try {
-                          const res = await api.get(`/export/${filterForm}/csv`, { responseType: 'blob', params: { labels: 'true' } })
+                          const res = await api.get(`/export/${filterForm}/csv`, { responseType: 'blob', params: { labels: 'false' } })
                           const url = URL.createObjectURL(res.data)
                           const a = document.createElement('a')
-                          a.href = url; a.download = 'export_labelled.csv'; a.click()
+                          a.href = url; a.download = 'export_raw.csv'; a.click()
                           URL.revokeObjectURL(url)
-                          toast.success('Labelled CSV exported')
+                          toast.success('Raw CSV exported')
                         } catch { toast.error('Export failed') } finally { setExportingCsv(false) }
                       }}>
-                      <EmojiIcon e="↓" /> CSV (Labels)
+                      <EmojiIcon e="↓" /> CSV (Raw)
                     </Button>
-                    <Button variant="secondary" size="sm" onClick={handleExportXlsx} disabled={exportingXlsx} title="Download as Excel (.xlsx)">
+                    <Button variant="secondary" size="sm" onClick={handleExportXlsx} disabled={exportingXlsx} title="Download as Excel (.xlsx) with human-readable question labels and decoded values">
                       {exportingXlsx ? 'Creating…' : '↓ Excel'}
                     </Button>
                     <Button variant="secondary" size="sm" onClick={handleExportPdf} disabled={exportingPdf} title="Download PDF summary report">
