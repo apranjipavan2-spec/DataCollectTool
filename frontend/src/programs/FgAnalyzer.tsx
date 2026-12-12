@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import api, { getStoredUser } from '@/lib/api'
 import AiProgressBar from '@/components/AiProgressBar'
 import type { AiJob } from '@/lib/useAiJob'
@@ -59,6 +59,40 @@ const btnSe = 'px-3 py-1.5 text-sm border border-catalan-border rounded-lg text-
 const sel   = 'border border-catalan-border rounded-lg px-3 py-2 text-sm bg-catalan-bg text-catalan-text focus:ring-2 focus:ring-catalan-primary outline-none'
 const inp   = 'border border-catalan-border rounded-lg px-3 py-2 text-sm bg-catalan-bg text-catalan-text placeholder:text-catalan-textMuted focus:ring-2 focus:ring-catalan-primary outline-none'
 
+// ── Column-wise conditional formatting (Excel-style red/yellow/green color scale) ──
+
+const HEAT_LOW: [number, number, number] = [248, 105, 107]   // red
+const HEAT_MID: [number, number, number] = [255, 235, 132]   // yellow
+const HEAT_HIGH: [number, number, number] = [99, 190, 123]   // green
+
+function heatColor(pct: number): string {
+  const t = Math.max(0, Math.min(1, pct))
+  const [c1, c2, local] = t <= 0.5 ? [HEAT_LOW, HEAT_MID, t / 0.5] : [HEAT_MID, HEAT_HIGH, (t - 0.5) / 0.5]
+  const mix = (a: number, b: number) => Math.round(a + (b - a) * local)
+  return `rgb(${mix(c1[0], c2[0])}, ${mix(c1[1], c2[1])}, ${mix(c1[2], c2[2])})`
+}
+
+/** Per-column min/max → style for a cell's numeric value, Excel-style 3-color scale. */
+function heatStyle(v: number, stats?: { min: number; max: number }): { backgroundColor: string; color: string } | undefined {
+  if (!stats || !isFinite(v)) return undefined
+  const pct = stats.max === stats.min ? 0.5 : (v - stats.min) / (stats.max - stats.min)
+  return { backgroundColor: heatColor(pct), color: '#1a1a1a' }
+}
+
+/** Column-wise min/max for a set of numeric columns across rows. */
+function useColumnStats(rows: Record<string, unknown>[], valueOf: Record<string, (r: Record<string, unknown>) => number>) {
+  return useMemo(() => {
+    const stats: Record<string, { min: number; max: number }> = {}
+    for (const key of Object.keys(valueOf)) {
+      const vals = rows.map(valueOf[key]).filter(isFinite)
+      if (!vals.length) continue
+      stats[key] = { min: Math.min(...vals), max: Math.max(...vals) }
+    }
+    return stats
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, Object.keys(valueOf).join(',')])
+}
+
 // ── Tabulator tab ─────────────────────────────────────────────────────────────
 
 interface AiSuggestion {
@@ -86,6 +120,17 @@ function TabulationCard({ tab, onDelete, onUpdate, programId, cols }: {
   const [feedback, setFeedback] = useState<'up' | 'down' | null>(tab.feedback ?? null)
   const barData = tab.rows.slice(0, 20).map(r => ({ label: r.group, value: r.value }))
   const subKeys = tab.sub_keys ?? []
+
+  // Column-wise conditional formatting (Excel-style red/yellow/green color scale)
+  const heatValueOf = useMemo(() => {
+    const m: Record<string, (r: Record<string, unknown>) => number> = {
+      __total__: r => Number(r.value) || 0,
+    }
+    for (const k of subKeys) m[k] = r => Number(r[k]) || 0
+    if (tab.show_percent) m.__pct__ = r => Number(r.pct) || 0
+    return m
+  }, [subKeys, tab.show_percent])
+  const columnStats = useColumnStats(tab.rows as unknown as Record<string, unknown>[], heatValueOf)
 
   // Polish (AI rename) state
   const [showPolish, setShowPolish] = useState(false)
@@ -295,11 +340,11 @@ function TabulationCard({ tab, onDelete, onUpdate, programId, cols }: {
                 <tr key={i} className="hover:bg-catalan-hover">
                   <td className="px-3 py-2 text-catalan-text">{r.group}</td>
                   {tab.is_cross_tab && subKeys.map(k => (
-                    <td key={k} className="px-3 py-2 text-right text-catalan-textMuted">{r[k] ?? 0}</td>
+                    <td key={k} className="px-3 py-2 text-right" style={heatStyle(Number(r[k]) || 0, columnStats[k])}>{r[k] ?? 0}</td>
                   ))}
-                  <td className="px-3 py-2 text-right font-semibold text-catalan-primary">{r.value}</td>
+                  <td className="px-3 py-2 text-right font-semibold" style={heatStyle(Number(r.value) || 0, columnStats.__total__)}>{r.value}</td>
                   {tab.show_percent && (
-                    <td className="px-3 py-2 text-right text-catalan-textMuted">{r.pct ?? 0}%</td>
+                    <td className="px-3 py-2 text-right" style={heatStyle(Number(r.pct) || 0, columnStats.__pct__)}>{r.pct ?? 0}%</td>
                   )}
                 </tr>
               ))}
@@ -1421,6 +1466,10 @@ function CsvTab() {
   const [title, setTitle] = useState('')
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<any | null>(null)
+  const resultColumnStats = useColumnStats(
+    (result?.rows ?? []) as Record<string, unknown>[],
+    useMemo(() => ({ __value__: (r: Record<string, unknown>) => Number(r.value) || 0 }), []),
+  )
 
   // Auto-load shared file from URL param
   useEffect(() => {
@@ -1577,7 +1626,7 @@ function CsvTab() {
                 {result.rows.map((r: TabulationRow, i: number) => (
                   <tr key={i} className="hover:bg-catalan-hover">
                     <td className="px-3 py-2 text-catalan-text">{r.group}</td>
-                    <td className="px-3 py-2 text-right font-semibold text-catalan-primary">{r.value}</td>
+                    <td className="px-3 py-2 text-right font-semibold" style={heatStyle(Number(r.value) || 0, resultColumnStats.__value__)}>{r.value}</td>
                   </tr>
                 ))}
               </tbody>
