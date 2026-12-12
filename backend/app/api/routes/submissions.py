@@ -173,6 +173,18 @@ def list_submissions(
                 form_title_map[f.id] = f.title
                 form_schema_map[f.id] = f.json_schema
 
+        # Respondent name per row — the Form Builder identifier field(s) if
+        # set, else a label/name guess — shown as the "Name" column in the
+        # submissions table. Decrypting only touches the identifier fields
+        # (not the whole row), so this is cheap even in slim mode.
+        def _row_respondent(s: Submission) -> Optional[str]:
+            schema = form_schema_map.get(s.form_id) or {}
+            fields = _respondent_fields(schema, _identifier_fields(schema))
+            if not fields:
+                return None
+            dj = decrypt_identifiers(s.data_json or {}, schema)
+            return _respondent_label(dj, fields)
+
         return {
             "items": [
                 {
@@ -182,6 +194,7 @@ def list_submissions(
                     "form_version": s.form_version,
                     "enumerator_id": str(s.enumerator_id) if s.enumerator_id else None,
                     "enumerator_name": name or "Unknown",
+                    "respondent": _row_respondent(s),
                     "status": s.status,
                     "serial_no": s.serial_no,
                     "duplicate_suspect": bool((s.data_json or {}).get("_duplicate_suspect") == "true" or (s.data_json or {}).get("_duplicate_suspect") is True),

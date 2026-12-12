@@ -45,6 +45,7 @@ interface Submission {
   form_title: string
   enumerator_id: string
   enumerator_name: string
+  respondent?: string | null
   status: string
   serial_no: number | null
   server_received_at: string
@@ -2523,6 +2524,7 @@ export default function Dashboard() {
                           { key: 'serial_no',             label: '#',          sortable: true },
                           { key: 'id',                    label: 'ID' },
                           { key: 'form_id',               label: 'Form' },
+                          { key: 'respondent',            label: 'Name' },
                           { key: 'enumerator_name',       label: 'Enumerator', sortable: true },
                           { key: 'status',                label: 'Status',     sortable: true },
                           { key: 'server_received_at',    label: 'Received',   sortable: true },
@@ -2546,7 +2548,7 @@ export default function Dashboard() {
                     <tbody>
                       {filteredSubs.length === 0 ? (
                         <tr>
-                          <td colSpan={isEnumerator ? 7 : 8} className="text-center py-10 text-catalan-textMuted text-sm">
+                          <td colSpan={isEnumerator ? 8 : 9} className="text-center py-10 text-catalan-textMuted text-sm">
                             {'No submissions match your filters'}
                           </td>
                         </tr>
@@ -2576,6 +2578,7 @@ export default function Dashboard() {
                             <td className="px-3 py-2 font-mono text-xs text-catalan-textMuted cursor-pointer" onClick={() => openDetail(sub.id)}>{sub.serial_no ?? '—'}</td>
                             <td className="px-3 py-2 font-mono text-xs text-catalan-textMuted cursor-pointer" onClick={() => openDetail(sub.id)}>{sub.id.slice(0, 8)}…</td>
                             <td className="px-3 py-2 text-catalan-text cursor-pointer" onClick={() => openDetail(sub.id)}>{sub.form_title || forms.find(f => f.id === sub.form_id)?.title || '—'}</td>
+                            <td className="px-3 py-2 text-catalan-text cursor-pointer" onClick={() => openDetail(sub.id)}>{sub.respondent || <span className="text-catalan-textMuted">—</span>}</td>
                             <td className="px-3 py-2 text-catalan-text cursor-pointer" onClick={() => openDetail(sub.id)}>{sub.enumerator_name}</td>
                             <td className="px-3 py-2 cursor-pointer" onClick={() => openDetail(sub.id)}>
                               <div className="flex items-center gap-1 flex-wrap">
@@ -2657,12 +2660,12 @@ export default function Dashboard() {
                           <button className="flex-1 min-w-0 text-left" onClick={() => openDetail(sub.id)}>
                             <div className="flex items-center justify-between gap-2 mb-0.5">
                               <span className="font-medium text-catalan-text text-sm truncate">
-                                {sub.form_title || forms.find(f => f.id === sub.form_id)?.title || 'Unknown form'}
+                                {sub.respondent || sub.form_title || forms.find(f => f.id === sub.form_id)?.title || 'Unknown form'}
                               </span>
                               <StatusBadge status={sub.status} />
                             </div>
                             <div className="text-xs text-catalan-textMuted">
-                              {sub.enumerator_name} · {new Date(sub.server_received_at).toLocaleDateString()}
+                              {sub.form_title || forms.find(f => f.id === sub.form_id)?.title} · {sub.enumerator_name} · {new Date(sub.server_received_at).toLocaleDateString()}
                             </div>
                           </button>
                           <button onClick={() => openDetail(sub.id)} className="flex-shrink-0 text-catalan-primary text-lg px-2"><EmojiIcon e="→" /></button>
