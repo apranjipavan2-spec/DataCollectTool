@@ -786,16 +786,22 @@ _RESPONDENT_KEY_RE = re.compile(r"respondent|beneficiary|household|hh_?id", re.I
 
 def _respondent_fields(form_schema: dict, identifier_fields: list[str]) -> list[str]:
     """Fields that say WHO was interviewed, for labelling duplicate groups:
-    the Form Builder identifier fields if set, else any field whose name looks
-    like a respondent/household id or name."""
+    the Form Builder identifier fields if set, else any field whose name OR
+    question label looks like a respondent/household id or name. The label
+    check matters for Word/XLSForm imports, which give fields random names
+    like "field_82p8p" but keep the real question text ("Name of the
+    respondent") in the label — name-only matching misses those entirely."""
     if identifier_fields:
         return identifier_fields
     from app.api.routes.export import _field_key
     names = []
     for section in (form_schema or {}).get("sections", []):
         for f in section.get("fields", []):
+            if f.get("type") == "note":
+                continue
             name = _field_key(f)
-            if name and f.get("type") != "note" and _RESPONDENT_KEY_RE.search(name):
+            label = f.get("label") or ""
+            if name and (_RESPONDENT_KEY_RE.search(name) or _RESPONDENT_KEY_RE.search(label)):
                 names.append(name)
     return names
 
@@ -1352,12 +1358,16 @@ def get_map_data(
     def _beneficiary_name(s: Submission, roster_name: Optional[str]) -> Optional[str]:
         if roster_name:
             return roster_name
-        dj = decrypt_identifiers(s.data_json or {}, form_schema_map.get(str(s.form_id)))
+        schema = form_schema_map.get(str(s.form_id)) or {}
+        dj = decrypt_identifiers(s.data_json or {}, schema)
         for k in _BENEFICIARY_KEYS:
             v = dj.get(k)
             if v and isinstance(v, str):
                 return v
-        return None
+        # Fall back to the Form Builder identifier field, or a label/name guess
+        # (handles Word/XLSForm imports whose field names are random slugs).
+        fields = _respondent_fields(schema, _identifier_fields(schema))
+        return _respondent_label(dj, fields)
 
     return [{
         "id": str(s.id),
@@ -1371,6 +1381,83 @@ def get_map_data(
         "received": s.server_received_at.isoformat() if s.server_received_at else None,
         "beneficiary_name": _beneficiary_name(s, roster_name),
     } for s, roster_name in rows if (s.gps_submit or {}).get("lat")]
+
+
+# ── Media gallery — every photo/audio file, labelled by respondent ───────────
+# Registered before /{submission_id} so "media-gallery" isn't swallowed by
+# that catch-all path param.
+
+@router.get("/media-gallery")
+def get_media_gallery(
+    form_id: Optional[str] = None,
+    file_type: Optional[str] = None,  # 'photo' | 'audio'
+    days: int = Query(90, ge=0, le=3650),
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """All uploaded media (photos + audio) across submissions, each one
+    labelled with the respondent's name (Form Builder identifier field, or a
+    label/name guess) so staff can browse by who it belongs to rather than a
+    bare file id."""
+    role = user.get("role", "")
+    if role not in ("org_admin", "supervisor", "enumerator", "master_admin"):
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    from datetime import timedelta
+    from app.models.media_file import MediaFile
+    from app.models.roster import RespondentRoster
+
+    q = db.query(MediaFile, Submission, RespondentRoster.name.label("roster_name")).join(
+        Submission, MediaFile.submission_id == Submission.id
+    ).outerjoin(
+        RespondentRoster, Submission.roster_id == RespondentRoster.id
+    ).filter(
+        MediaFile.tenant_id == user["tenant_id"],
+        Submission.is_minor == False,  # noqa: E712 — children's-data protection, same as list_submissions
+    )
+    if role == "enumerator":
+        q = q.filter(Submission.enumerator_id == user["sub"])
+    if days > 0:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+        q = q.filter(MediaFile.uploaded_at >= cutoff)
+    if form_id:
+        q = q.filter(Submission.form_id == form_id)
+    if file_type:
+        q = q.filter(MediaFile.file_type == file_type)
+
+    rows = q.order_by(MediaFile.uploaded_at.desc()).limit(1000).all()
+
+    fids = list({s.form_id for _, s, _ in rows})
+    form_map, schema_map = {}, {}
+    if fids:
+        for f in db.query(Form.id, Form.title, Form.json_schema).filter(Form.id.in_(fids)).all():
+            form_map[f.id] = f.title
+            schema_map[f.id] = f.json_schema
+
+    out = []
+    for m, s, roster_name in rows:
+        schema = schema_map.get(s.form_id) or {}
+        if roster_name:
+            respondent = roster_name
+        else:
+            dj = decrypt_identifiers(s.data_json or {}, schema)
+            fields = _respondent_fields(schema, _identifier_fields(schema))
+            respondent = _respondent_label(dj, fields)
+        out.append({
+            "id": str(m.id),
+            "submission_id": str(s.id),
+            "field_name": m.field_name,
+            "file_type": m.file_type,
+            "mime_type": m.mime_type,
+            "url": m.cloud_url,
+            "size_bytes": m.file_size_bytes,
+            "uploaded_at": m.uploaded_at.isoformat() if m.uploaded_at else None,
+            "form_id": str(s.form_id),
+            "form_title": form_map.get(s.form_id, "Unknown"),
+            # Never blank: respondent label, else serial #, else a short id —
+            # so every tile in the gallery has something to show.
+            "respondent": respondent or (f"#{s.serial_no}" if s.serial_no else str(s.id)[:8]),
+        })
+    return out
 
 
 # ── Get single submission ─────────────────────────────────────────────────────

@@ -164,7 +164,7 @@ function RoleBadge({ role }: { role: string }) {
 function renderFieldValue(val: unknown, media?: NonNullable<SubDetail['media']>[number]): React.ReactNode {
   if (val === null || val === undefined) return <span className="text-catalan-textMuted">—</span>
   if (typeof val === 'string') {
-    if (val.startsWith('media://') && media?.file_type === 'audio') {
+    if (val.startsWith('media://') && media && (media.file_type === 'audio' || media.file_type === 'audio_audit')) {
       return (
         <div>
           <audio src={media.url} controls preload="none" className="w-full h-9" />
@@ -173,6 +173,19 @@ function renderFieldValue(val: unknown, media?: NonNullable<SubDetail['media']>[
             <a href={media.url} download className="text-catalan-primary text-xs font-medium hover:underline">Download</a>
           </div>
           <div className="text-catalan-textMuted text-[10px] mt-1 font-mono opacity-60">ID: {media.id}</div>
+        </div>
+      )
+    }
+    if (val.startsWith('media://') && media && (media.file_type === 'photo' || media.mime_type?.startsWith('image/'))) {
+      return (
+        <div>
+          <a href={media.url} target="_blank" rel="noopener noreferrer">
+            <img src={media.url} alt="photo" className="max-w-[240px] max-h-[240px] rounded-lg border border-catalan-border" />
+          </a>
+          <div className="flex items-center justify-between mt-1">
+            {media.size_bytes ? <span className="text-catalan-textMuted text-xs">{Math.round(media.size_bytes / 1024)} KB</span> : <span />}
+            <a href={media.url} download className="text-catalan-primary text-xs font-medium hover:underline">Download</a>
+          </div>
         </div>
       )
     }
@@ -274,6 +287,8 @@ function SubmissionDetailModal({
   const [bcFormId, setBcFormId] = useState(sub.backcheck_form_id ?? '')
   const [savingBcForm, setSavingBcForm] = useState(false)
   const fieldMap = useFormFieldMap(sub.form_id, sub.form_version)
+  const respondentKey = Object.keys(fieldMap).find(k => /respondent/i.test(fieldMap[k]?.label ?? '') && /name/i.test(fieldMap[k]?.label ?? ''))
+  const respondentName = respondentKey ? sub.data_json[respondentKey] : undefined
 
   const isFlagged = sub.status === 'flagged'
   const isReviewed = sub.status === 'approved' || sub.status === 'rejected'
@@ -321,7 +336,9 @@ function SubmissionDetailModal({
         {/* Header */}
         <div className="px-5 py-4 border-b border-catalan-border flex justify-between items-start">
           <div>
-            <h2 className="text-base font-semibold text-catalan-text">Submission Detail</h2>
+            <h2 className="text-base font-semibold text-catalan-text">
+              Submission Detail{typeof respondentName === 'string' && respondentName.trim() ? ` — ${respondentName}` : ''}
+            </h2>
             <p className="text-xs text-catalan-textMuted mt-0.5">{formTitle} · v{sub.form_version}{sub.serial_no ? ` · #${sub.serial_no}` : ''}</p>
           </div>
           <div className="flex items-center gap-2">
@@ -490,26 +507,39 @@ function SubmissionDetailModal({
         {/* Response Data */}
         <div className="px-5 py-3">
           <div className="text-xs font-medium text-catalan-textMuted uppercase tracking-wider mb-3">Response Data</div>
-          {Object.keys(sub.data_json).filter(k => !k.startsWith('_')).length === 0 ? (
-            <p className="text-sm text-catalan-textMuted text-center py-4">No data</p>
-          ) : (
-            <div className="space-y-3">
-              {Object.entries(sub.data_json).filter(([key]) => !key.startsWith('_')).map(([key, val]) => {
-                const field = fieldMap[key]
-                const isChoice = field?.options && (field.type === 'single_choice' || field.type === 'multiple_choice')
-                const displayVal = (isChoice && val !== null && val !== undefined) ? resolveAnswer(field, val) : val
-                return (
-                  <div key={key} className="border-b border-catalan-border pb-2">
-                    <div className="text-xs text-catalan-textMuted mb-1">
-                      {field?.label ?? key}
-                      {field?.label && <span className="opacity-50 font-mono"> · {key}</span>}
+          {(() => {
+            const dataKeys = Object.keys(sub.data_json).filter(k => !k.startsWith('_'))
+            if (dataKeys.length === 0) return <p className="text-sm text-catalan-textMuted text-center py-4">No data</p>
+            // Questionnaire order from the form schema, with any keys the schema
+            // doesn't know about (e.g. legacy/renamed fields) appended at the end
+            // so nothing collected is ever dropped from view.
+            const schemaOrder = Object.keys(fieldMap)
+            const ordered = schemaOrder.length
+              ? [...schemaOrder, ...dataKeys.filter(k => !schemaOrder.includes(k))]
+              : dataKeys
+            return (
+              <div className="space-y-3">
+                {ordered.map(key => {
+                  const field = fieldMap[key]
+                  const val = sub.data_json[key]
+                  const hasValue = Object.prototype.hasOwnProperty.call(sub.data_json, key)
+                  const isChoice = field?.options && (field.type === 'single_choice' || field.type === 'multiple_choice')
+                  const displayVal = (isChoice && val !== null && val !== undefined) ? resolveAnswer(field, val) : val
+                  return (
+                    <div key={key} className="border-b border-catalan-border pb-2">
+                      <div className="text-xs text-catalan-textMuted mb-1">
+                        {field?.label ?? key}
+                        {field?.label && <span className="opacity-50 font-mono"> · {key}</span>}
+                      </div>
+                      <div className="text-sm text-catalan-text">
+                        {hasValue ? renderFieldValue(displayVal, sub.media?.find(m => m.field_name === key)) : <span className="text-catalan-textMuted italic">Not answered</span>}
+                      </div>
                     </div>
-                    <div className="text-sm text-catalan-text">{renderFieldValue(displayVal, sub.media?.find(m => m.field_name === key))}</div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
+                  )
+                })}
+              </div>
+            )
+          })()}
         </div>
 
         <CommentsThread submissionId={sub.id} />

@@ -34,7 +34,14 @@ const STATUS_CLS: Record<string, string> = {
   pending:  'bg-gray-100 text-gray-500',
 }
 
-type Section = 'recent' | 'analyzer' | 'cleaner' | 'writer' | 'submissions' | 'uploads'
+type Section = 'recent' | 'analyzer' | 'cleaner' | 'writer' | 'submissions' | 'gallery' | 'uploads'
+
+interface MediaItem {
+  id: string; submission_id: string; field_name: string
+  file_type: string; mime_type: string | null; url: string
+  size_bytes: number | null; uploaded_at: string | null
+  form_id: string; form_title: string; respondent: string
+}
 
 interface SharedFile {
   id: string; filename: string; mime_type: string; size: number
@@ -66,6 +73,12 @@ export default function FileManagerPage() {
   const [subPage, setSubPage] = useState(1)
   const [subTotal, setSubTotal] = useState(0)
   const PAGE_SIZE = 50
+
+  // Media gallery
+  const [galleryItems, setGalleryItems] = useState<MediaItem[]>([])
+  const [loadingGallery, setLoadingGallery] = useState(false)
+  const [galleryFormFilter, setGalleryFormFilter] = useState('')
+  const [galleryTypeFilter, setGalleryTypeFilter] = useState('')
 
   // Shared files / uploads
   const [sharedFiles, setSharedFiles] = useState<SharedFile[]>([])
@@ -143,9 +156,22 @@ export default function FileManagerPage() {
     }
   }, [])
 
+  const loadGallery = useCallback(async () => {
+    setLoadingGallery(true)
+    const params: Record<string, any> = { days: 0 }
+    if (galleryFormFilter) params.form_id = galleryFormFilter
+    if (galleryTypeFilter) params.file_type = galleryTypeFilter
+    try {
+      const { data } = await api.get('/submissions/media-gallery', { params })
+      setGalleryItems(Array.isArray(data) ? data : [])
+    } catch { toast.error('Could not load gallery') }
+    finally { setLoadingGallery(false) }
+  }, [galleryFormFilter, galleryTypeFilter])
+
   useEffect(() => {
     if (section === 'submissions') loadSubmissions()
-  }, [section, loadSubmissions])
+    if (section === 'gallery') loadGallery()
+  }, [section, loadSubmissions, loadGallery])
 
   // Reset selection when switching sections
   useEffect(() => {
@@ -156,6 +182,7 @@ export default function FileManagerPage() {
   function load() {
     loadProjects()
     if (section === 'submissions') loadSubmissions()
+    if (section === 'gallery') loadGallery()
   }
 
   // ── File actions ─────────────────────────────────────────────────────────
@@ -351,13 +378,14 @@ export default function FileManagerPage() {
   const NAV_ITEMS = [
     { key: 'recent' as Section,      label: 'Recent',    icon: '🕒', count: recentProjects.length },
     { key: 'submissions' as Section, label: 'Form Data', icon: '📝', count: subTotal },
+    { key: 'gallery' as Section,     label: 'Gallery',   icon: '🖼️', count: galleryItems.length },
     { key: 'analyzer' as Section,    label: 'Analyzer',  icon: '📊', count: byTool('analyzer').length },
     { key: 'cleaner' as Section,     label: 'Cleaner',   icon: '🧹', count: byTool('cleaner').length },
     { key: 'writer' as Section,      label: 'Writer',    icon: '✍️', count: byTool('writer').length },
     ...(canUpload ? [{ key: 'uploads' as Section, label: 'Uploads', icon: '📤', count: sharedFiles.length }] : []),
   ]
 
-  const isLoading = section === 'submissions' ? loadingSub : loadingProj
+  const isLoading = section === 'submissions' ? loadingSub : section === 'gallery' ? loadingGallery : loadingProj
 
   return (
     <div className="flex h-screen bg-catalan-bg">
@@ -518,8 +546,63 @@ export default function FileManagerPage() {
               </>
             )}
 
+            {/* ── Media gallery section ── */}
+            {section === 'gallery' && (
+              <>
+                <div className="flex flex-wrap gap-3 mb-4 items-center">
+                  <Select value={galleryFormFilter} onChange={e => setGalleryFormFilter(e.target.value)}
+                    className="border border-catalan-border rounded-lg px-3 py-1.5 text-sm bg-catalan-bg text-catalan-text focus:outline-none max-w-[200px]">
+                    <option value="">All forms</option>
+                    {forms.map(f => <option key={f.id} value={f.id}>{f.title}</option>)}
+                  </Select>
+                  <Select value={galleryTypeFilter} onChange={e => setGalleryTypeFilter(e.target.value)}
+                    className="border border-catalan-border rounded-lg px-3 py-1.5 text-sm bg-catalan-bg text-catalan-text focus:outline-none">
+                    <option value="">Photos &amp; audio</option>
+                    <option value="photo">Photos only</option>
+                    <option value="audio">Audio only</option>
+                  </Select>
+                  <span className="ml-auto text-xs text-catalan-textMuted">{galleryItems.length} files</span>
+                </div>
+
+                {loadingGallery ? (
+                  <div className="py-16 text-center text-catalan-textMuted text-sm">Loading gallery…</div>
+                ) : galleryItems.length === 0 ? (
+                  <div className="py-16 text-center text-catalan-textMuted text-sm">
+                    <div className="text-5xl mb-3"><EmojiIcon e="🖼️" /></div>
+                    <div className="font-medium text-catalan-text mb-1">No media yet</div>
+                    <div className="text-xs">Photos and audio recorded by enumerators will appear here.</div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                    {galleryItems.map(m => (
+                      <div key={m.id} className="border border-catalan-border rounded-xl overflow-hidden bg-catalan-surface flex flex-col">
+                        {m.file_type === 'photo' ? (
+                          <a href={m.url} target="_blank" rel="noopener noreferrer">
+                            <img src={m.url} alt={m.respondent} className="w-full h-32 object-cover" />
+                          </a>
+                        ) : (
+                          <div className="w-full h-32 flex items-center justify-center bg-catalan-hover">
+                            <span className="text-4xl"><EmojiIcon e="🎙️" /></span>
+                          </div>
+                        )}
+                        <div className="p-2 flex-1 flex flex-col gap-1">
+                          <div className="text-xs font-medium text-catalan-text truncate" title={m.respondent}>{m.respondent}</div>
+                          <div className="text-[11px] text-catalan-textMuted truncate" title={m.form_title}>{m.form_title}</div>
+                          {m.file_type === 'audio' && <audio src={m.url} controls preload="none" className="w-full h-7 mt-1" />}
+                          <div className="flex items-center justify-between mt-auto pt-1">
+                            <span className="text-[10px] text-catalan-textMuted">{fmtDateTime(m.uploaded_at)}</span>
+                            <a href={m.url} download className="text-[10px] text-catalan-primary hover:underline">⬇</a>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
             {/* ── Tool projects section ── */}
-            {section !== 'submissions' && section !== 'uploads' && (
+            {section !== 'submissions' && section !== 'uploads' && section !== 'gallery' && (
               <>
                 <div className="flex items-center justify-between mb-4">
                   <p className="text-sm text-catalan-textMuted">
