@@ -263,11 +263,12 @@ export function LivePreview({ result, loading, error, title, subtitle, datasetId
         if (val === null) return {};
         if (cf.type === 'color_scale') {
           const t = (val - colMin) / colRange;
-          const bg = cf.use_mid
+          const stripe = cf.use_mid
             ? interpolateTriColor(cf.min_color || '#ff4444', cf.mid_color || '#ffff00', cf.max_color || '#44bb44', t)
             : interpolateColor(cf.min_color || '#ff4444', cf.max_color || '#44bb44', t);
-          const textColor = getContrastColor(bg);
-          return { background: bg, color: textColor };
+          // Left-edge color indicator only — text keeps its normal theme color,
+          // so it never has to fight a bright fill for contrast.
+          return { boxShadow: `inset 4px 0 0 0 ${stripe}` };
         }
         if (cf.type === 'data_bar') {
           const pct = Math.max(0, Math.min(100, ((val - colMin) / colRange) * 100));
@@ -310,8 +311,10 @@ export function LivePreview({ result, loading, error, title, subtitle, datasetId
         appliers.set(colIdx, (rawVal: any): React.CSSProperties => {
           const val = numericOf(rawVal);
           if (val === null) return {};
-          const bg = interpolateTriColor('#f8696b', '#ffeb84', '#63be7b', (val - colMin) / colRange);
-          return { background: bg, color: getContrastColor(bg) };
+          // Muted red/yellow/green, shown as a thin left-edge stripe rather than a
+          // full-cell fill — a full bright fill fought the text for contrast.
+          const stripe = interpolateTriColor('#d9736f', '#d9c35e', '#5fa876', (val - colMin) / colRange);
+          return { boxShadow: `inset 4px 0 0 0 ${stripe}` };
         });
       }
     }
@@ -1004,11 +1007,6 @@ function interpolateColor(c1: string, c2: string, t: number): string {
 function interpolateTriColor(c1: string, c2: string, c3: string, t: number): string {
   if (t <= 0.5) return interpolateColor(c1, c2, t * 2);
   return interpolateColor(c2, c3, (t - 0.5) * 2);
-}
-function getContrastColor(hex: string): string {
-  const [r, g, b] = hexToRgb(hex);
-  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return luminance > 0.5 ? '#000000' : '#ffffff';
 }
 function checkRule(val: number, cf: ConditionalFormat, sorted: number[]): boolean {
   const v1 = cf.rule_value ?? 0;
