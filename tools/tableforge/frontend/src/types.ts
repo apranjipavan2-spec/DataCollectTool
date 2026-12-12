@@ -170,6 +170,7 @@ export interface TableConfig {
   column_widths?: Record<string, number>;
   // Conditional formatting
   conditional_formats?: ConditionalFormat[];
+  auto_conditional_format?: boolean;  // default red/yellow/green color scale on every numeric value column; default true (unset = on)
   // Auto table numbering
   auto_number?: boolean;
   table_number_prefix?: string;

@@ -242,9 +242,9 @@ export function LivePreview({ result, loading, error, title, subtitle, datasetId
   // NOTE: This useMemo MUST be called before any early returns to satisfy Rules of Hooks
   const cfAppliers = useMemo(() => {
     const appliers: Map<number, (val: any, rowVals: any[]) => React.CSSProperties> = new Map();
-    if (!tableConfig?.conditional_formats || !result) return appliers;
+    if (!result) return appliers;
     const headerRenamesLocal = tableConfig?.header_renames || {};
-    tableConfig.conditional_formats.forEach(cf => {
+    (tableConfig?.conditional_formats || []).forEach(cf => {
       const targetHeader = cf.applies_to;
       const colIdx = result.headers.findIndex(h => (headerRenamesLocal[h] || h) === targetHeader || h === targetHeader);
       if (colIdx < 0) return;
@@ -290,8 +290,30 @@ export function LivePreview({ result, loading, error, title, subtitle, datasetId
         return {};
       });
     });
+
+    // Default on: Excel-style red/yellow/green color scale, column-wise, for every
+    // numeric value column without an explicit rule above (explicit rules always win).
+    if (tableConfig?.auto_conditional_format !== false) {
+      for (let colIdx = numRowFields; colIdx < result.headers.length; colIdx++) {
+        if (appliers.has(colIdx)) continue;
+        const colVals = displayRows
+          .filter(row => String(row[0]) !== 'Grand Total')
+          .map(row => row[colIdx])
+          .filter(v => typeof v === 'number');
+        if (colVals.length < 2) continue;
+        const colMin = Math.min(...colVals);
+        const colMax = Math.max(...colVals);
+        if (colMax === colMin) continue;
+        const colRange = colMax - colMin;
+        appliers.set(colIdx, (val: any): React.CSSProperties => {
+          if (typeof val !== 'number') return {};
+          const bg = interpolateTriColor('#f8696b', '#ffeb84', '#63be7b', (val - colMin) / colRange);
+          return { background: bg, color: getContrastColor(bg) };
+        });
+      }
+    }
     return appliers;
-  }, [tableConfig?.conditional_formats, displayRows, result, headerRenames]);
+  }, [tableConfig?.conditional_formats, tableConfig?.auto_conditional_format, numRowFields, displayRows, result, headerRenames]);
 
   // ─── Hooks that USED to live after early returns ───
   // These MUST run on every render (regardless of loading/error/empty state) so

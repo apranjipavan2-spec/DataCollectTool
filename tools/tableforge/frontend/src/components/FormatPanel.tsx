@@ -781,10 +781,14 @@ export function FormatPanel({ table, onUpdate }: Props) {
 
             {/* Conditional Formatting */}
             <Section title="Conditional Formatting" icon="🎯" defaultOpen={false}>
+              <Toggle label="Auto color scale on every value column (red/yellow/green, on by default)"
+                checked={table.auto_conditional_format !== false}
+                onChange={v => onUpdate({ auto_conditional_format: v })} />
               {table.values.length === 0 ? (
-                <p className="fp-hint">Add value fields first</p>
+                <p className="fp-hint">Add value fields first for custom rules</p>
               ) : (
                 <>
+                  <p className="fp-hint">Custom rules below override the auto scale for that column.</p>
                   {(table.conditional_formats || []).map((cf, i) => (
                     <ConditionalFormatRule key={cf.id} cf={cf} valueFields={table.values.map(v => v.label || v.field)}
                       onChange={updated => {
