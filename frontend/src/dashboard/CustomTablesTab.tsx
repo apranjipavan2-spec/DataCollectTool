@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import Select from '@/components/Select'
-import Button from '@/components/Button'
+import { Button } from '@/components/ui'
 import api from '@/lib/api'
 import { getAllFieldsInOrder } from '@/lib/formUtils'
 import type { FormSchema } from '@/types/form'
