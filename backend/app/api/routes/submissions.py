@@ -317,6 +317,119 @@ def get_submissions_summary(
     }
 
 
+# ── Column summary — unique values + counts for one column ("Custom Tables") ─
+
+_COLUMN_SUMMARY_META_FIELDS = {"status", "enumerator_name", "form_title"}
+_COLUMN_SUMMARY_MAX_CATEGORIES = 50
+
+
+@router.get("/column-summary")
+def get_column_summary(
+    field: str,
+    form_id: Optional[str] = None,
+    status: Optional[str] = None,
+    enumerator_id: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    q: Optional[str] = None,
+    user=Depends(require_supervisor),
+    db: Session = Depends(get_db),
+):
+    """Unique-value frequency table for one column (a meta column, or a
+    data_json answer field on `form_id`) — backs the Custom Tables tab's
+    quick overview. Always computed fresh from the current filters, never
+    cached, so counts stay realtime with the data."""
+    from sqlalchemy import func, or_, Text
+
+    base = db.query(Submission).outerjoin(User, Submission.enumerator_id == User.id).filter(
+        Submission.tenant_id == user["tenant_id"],
+        Submission.is_duplicate == False,  # noqa: E712
+        Submission.is_minor == False,  # noqa: E712
+    )
+    if form_id:
+        base = base.filter(Submission.form_id == form_id)
+    if status:
+        base = base.filter(Submission.status == status)
+    if enumerator_id:
+        base = base.filter(Submission.enumerator_id == enumerator_id)
+    if date_from:
+        base = base.filter(Submission.server_received_at >= datetime.fromisoformat(date_from))
+    if date_to:
+        end = datetime.fromisoformat(date_to).replace(hour=23, minute=59, second=59)
+        base = base.filter(Submission.server_received_at <= end)
+    if q:
+        term = f"%{q}%"
+        base = base.filter(or_(User.name.ilike(term), func.cast(Submission.data_json, Text).ilike(term)))
+
+    total = base.count()
+
+    label = field
+    option_labels: dict = {}
+    is_encrypted_field = False
+    if field not in _COLUMN_SUMMARY_META_FIELDS and form_id:
+        form = db.query(Form).filter(Form.id == form_id, Form.tenant_id == user["tenant_id"]).first()
+        if form:
+            from app.api.routes.export import _build_label_maps
+            name_to_label, name_to_options = _build_label_maps(form.json_schema or {})
+            label = name_to_label.get(field, field)
+            option_labels = name_to_options.get(field, {})
+            is_encrypted_field = field in _identifier_fields(form.json_schema or {})
+
+    def _decode(raw: str) -> str:
+        if not raw:
+            return raw
+        if option_labels:
+            return ", ".join(option_labels.get(p.strip(), p.strip()) for p in raw.split(", "))
+        return raw
+
+    if field == "status":
+        rows = base.with_entities(Submission.status, func.count().label("cnt")).group_by(Submission.status).all()
+        counts = [(r[0] or "(blank)", r[1]) for r in rows]
+    elif field == "enumerator_name":
+        rows = base.with_entities(User.name, func.count().label("cnt")).group_by(User.name).all()
+        counts = [(r[0] or "Unknown", r[1]) for r in rows]
+    elif field == "form_title":
+        rows = base.with_entities(Form.title, func.count().label("cnt")).outerjoin(
+            Form, Submission.form_id == Form.id
+        ).group_by(Form.title).all()
+        counts = [(r[0] or "(untitled)", r[1]) for r in rows]
+    elif is_encrypted_field:
+        # Encrypted per-row (non-deterministic ciphertext) — can't group in SQL.
+        # Decrypt in Python; identifier fields are small in number so this is bounded.
+        from collections import Counter
+        form = db.query(Form).filter(Form.id == form_id).first()
+        schema = form.json_schema if form else {}
+        tally: Counter = Counter()
+        for (dj,) in base.with_entities(Submission.data_json).all():
+            dj = decrypt_identifiers(dj or {}, schema)
+            v = dj.get(field)
+            tally[str(v).strip() if v not in (None, "") else "(blank)"] += 1
+        counts = list(tally.items())
+    else:
+        rows = base.with_entities(
+            Submission.data_json[field].astext.label("v"), func.count().label("cnt")
+        ).group_by("v").all()
+        counts = [(_decode(r.v) if r.v not in (None, "") else "(blank)", r.cnt) for r in rows]
+
+    # Merge decoded duplicates (e.g. two raw codes that decode to the same label).
+    merged: dict = {}
+    for val, cnt in counts:
+        merged[val] = merged.get(val, 0) + cnt
+    ranked = sorted(merged.items(), key=lambda kv: kv[1], reverse=True)
+
+    top = ranked[:_COLUMN_SUMMARY_MAX_CATEGORIES]
+    other_count = sum(c for _, c in ranked[_COLUMN_SUMMARY_MAX_CATEGORIES:])
+
+    return {
+        "field": field,
+        "label": label,
+        "total_rows": total,
+        "categories": [{"value": v, "count": c} for v, c in top],
+        "other_count": other_count,
+        "distinct_count": len(ranked),
+    }
+
+
 # ── Map points — GPS locations of all submissions ────────────────────────────
 
 @router.get("/map-points")

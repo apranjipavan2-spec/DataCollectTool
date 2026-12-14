@@ -22,6 +22,7 @@ import { DuplicateCompareModal } from '@/dashboard/DuplicateCompareModal'
 const RosterTab = lazy(() => import('@/dashboard/RosterTab'))
 const AnalyticsTab  = lazy(() => import('@/dashboard/AnalyticsTab'))
 const ScorecardTab  = lazy(() => import('@/dashboard/ScorecardTab'))
+const CustomTablesTab = lazy(() => import('@/dashboard/CustomTablesTab'))
 const NewFormWizard = lazy(() => import('@/builder/NewFormWizard'))
 
 const MiniMap = lazy(() => import('@/renderer/fields/MiniMap'))
@@ -701,7 +702,7 @@ const TEAM_PAGE_SIZE = 20
 export default function Dashboard() {
   const toast = useToast()
   const spssLocked = useFeatureLocked('spss_export')
-  const [tab, setTab] = useState<'overview' | 'submissions' | 'analytics' | 'scorecard' | 'forms' | 'team' | 'roster'>('overview')
+  const [tab, setTab] = useState<'overview' | 'submissions' | 'analytics' | 'scorecard' | 'forms' | 'team' | 'roster' | 'tables'>('overview')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -2074,7 +2075,7 @@ export default function Dashboard() {
             style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
             {(isEnumerator
               ? (['overview', 'submissions', 'forms'] as const)
-              : (['overview', 'submissions', 'analytics', 'scorecard', 'forms', 'team', 'roster'] as const)
+              : (['overview', 'submissions', 'analytics', 'scorecard', 'tables', 'forms', 'team', 'roster'] as const)
             ).map(t => (
               <button
                 key={t}
@@ -2092,7 +2093,7 @@ export default function Dashboard() {
                   boxShadow: '0 2px 8px rgba(99,102,241,0.3)',
                 } : undefined}
               >
-                {t === 'roster' ? 'Roster' : t.charAt(0).toUpperCase() + t.slice(1)}
+                {t === 'roster' ? 'Roster' : t === 'tables' ? 'Custom Tables' : t.charAt(0).toUpperCase() + t.slice(1)}
               </button>
             ))}
           </div>
@@ -2817,6 +2818,13 @@ export default function Dashboard() {
           {tab === 'scorecard' && (
             <Suspense fallback={<div className="py-10 text-center text-catalan-textMuted text-sm">Loading…</div>}>
               <ScorecardTab forms={forms} />
+            </Suspense>
+          )}
+
+          {/* ── CUSTOM TABLES ── */}
+          {tab === 'tables' && (
+            <Suspense fallback={<div className="py-10 text-center text-catalan-textMuted text-sm">Loading…</div>}>
+              <CustomTablesTab forms={forms} />
             </Suspense>
           )}
 
