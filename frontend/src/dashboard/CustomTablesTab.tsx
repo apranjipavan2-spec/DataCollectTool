@@ -44,10 +44,12 @@ const META_COLUMNS: { key: string; label: string }[] = [
   { key: 'form_title', label: 'Form' },
 ]
 
+// `wrapper` is a fixed width (not max-width) so cards flow side by side in a
+// flex-wrap row, each taking only the space its size needs.
 const SIZE_CLASSES: Record<TableSize, { wrapper: string; maxHeight: string; text: string }> = {
-  sm: { wrapper: 'max-w-sm', maxHeight: 'max-h-48', text: 'text-xs' },
-  md: { wrapper: 'max-w-xl', maxHeight: 'max-h-96', text: 'text-sm' },
-  lg: { wrapper: 'max-w-none', maxHeight: 'max-h-[32rem]', text: 'text-sm' },
+  sm: { wrapper: 'w-72', maxHeight: 'max-h-48', text: 'text-xs' },
+  md: { wrapper: 'w-[28rem]', maxHeight: 'max-h-96', text: 'text-sm' },
+  lg: { wrapper: 'w-full', maxHeight: 'max-h-[32rem]', text: 'text-sm' },
 }
 
 function storageKey(): string {
@@ -216,11 +218,11 @@ export default function CustomTablesTab({ forms }: { forms: Form[] }) {
         </div>
       )}
 
-      <div className="space-y-5">
+      <div className="flex flex-wrap items-start gap-5">
         {tables.map(t => {
           const sz = SIZE_CLASSES[t.size]
           return (
-            <div key={t.id} className={`bg-catalan-surface border border-catalan-border rounded-xl p-5 ${sz.wrapper}`}>
+            <div key={t.id} className={`bg-catalan-surface border border-catalan-border rounded-xl p-5 flex-shrink-0 max-w-full ${sz.wrapper}`}>
               <div className="flex items-start justify-between gap-3 mb-3">
                 <input
                   value={t.title}
