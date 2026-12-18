@@ -2223,8 +2223,9 @@ export default function Dashboard() {
                           onMouseEnter={e => { e.currentTarget.style.background = 'rgba(99,102,241,0.06)'; e.currentTarget.style.borderColor = 'rgba(99,102,241,0.2)' }}
                           onMouseLeave={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.02)'; e.currentTarget.style.borderColor = 'rgba(255,255,255,0.06)' }}
                         >
-                          <div>
-                            <p className="text-sm font-medium text-catalan-text">{sub.enumerator_name}</p>
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-catalan-text truncate">{sub.respondent || sub.enumerator_name}</p>
+                            {sub.respondent && <p className="text-xs text-catalan-textMuted mt-0.5 truncate">{sub.enumerator_name}</p>}
                             <p className="text-xs text-catalan-textMuted mt-0.5">
                               {new Date(sub.server_received_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                             </p>
@@ -2244,7 +2245,7 @@ export default function Dashboard() {
                   )}
                 </Card>
 
-                <Card title="Forms Status">
+                <Card title="Forms, Questionnaires & Tools">
                   {forms.length === 0 ? (
                     <div className="text-center py-8">
                       <div className="text-4xl mb-2"><EmojiIcon e="📝" /></div>
@@ -2256,13 +2257,32 @@ export default function Dashboard() {
                   ) : (
                     <div className="space-y-2">
                       {forms.slice(0, 5).map(form => (
-                        <div key={form.id} className="flex justify-between items-center p-3.5 rounded-xl transition-all duration-200"
+                        <div key={form.id} className="flex items-center justify-between gap-2 p-3.5 rounded-xl transition-all duration-200"
                           style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.06)' }}>
-                          <div>
-                            <p className="text-sm font-medium text-catalan-text">{form.title}</p>
-                            <p className="text-xs text-catalan-textMuted mt-0.5">v{form.version}</p>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium text-catalan-text truncate">{form.title}</p>
+                            <div className="flex items-center gap-1.5 mt-0.5">
+                              <p className="text-xs text-catalan-textMuted">v{form.version}</p>
+                              <StatusBadge status={form.status} />
+                            </div>
                           </div>
-                          <StatusBadge status={form.status} />
+                          <div className="flex gap-1 flex-shrink-0">
+                            <button
+                              onClick={() => { setTab('submissions'); setFilterForm(form.id) }}
+                              title="View this form's submissions"
+                              className="text-xs px-2 py-1 rounded-lg border border-catalan-border text-catalan-textMuted hover:bg-catalan-hover transition-colors"
+                            >View</button>
+                            <button
+                              onClick={() => { window.location.href = '/collect' }}
+                              title="Collect data"
+                              className="text-xs px-2 py-1 rounded-lg border border-catalan-primary/40 text-catalan-primary hover:bg-catalan-primary/10 transition-colors"
+                            >Collect</button>
+                            <button
+                              onClick={() => { window.location.href = `/builder?id=${form.id}` }}
+                              title="Edit this form"
+                              className="text-xs px-2 py-1 rounded-lg border border-catalan-border text-catalan-textMuted hover:bg-catalan-hover transition-colors"
+                            >Edit</button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -2292,7 +2312,12 @@ export default function Dashboard() {
                           used: usageData.usage.forms,
                           limit: usageData.limits.forms,
                         },
-                      ].map(({ label, used, limit }) => {
+                      ].map(({ label, used: usedRaw, limit: limitRaw }) => {
+                        // A usage payload can legitimately be missing a sub-field (e.g. an
+                        // older plan-tier response without `forms` counted yet) — default to
+                        // 0 rather than crashing the whole Overview tab on .toLocaleString().
+                        const used = usedRaw ?? 0
+                        const limit = limitRaw ?? -1
                         const pct = limit < 0 ? 0 : Math.min(100, Math.round((used / Math.max(limit, 1)) * 100))
                         const isUnlimited = limit < 0
                         const isOver80 = pct >= 80
