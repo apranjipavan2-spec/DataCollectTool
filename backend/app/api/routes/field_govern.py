@@ -1043,8 +1043,16 @@ def get_analysis(program_id: str, user: dict = Depends(require_supervisor), db: 
 
 @router.get("/programs/{program_id}/writer-tables")
 def get_writer_tables(program_id: str, user: dict = Depends(require_supervisor), db: Session = Depends(get_db)):
-    """Get tabulations for Writer — tries ProgramAnalysis first, falls back to tool-projects."""
-    # Try ProgramAnalysis
+    """Get tabulations for Writer — merges ProgramAnalysis (built in the built-in
+    Analyzer) with tool-projects (saved back from the external TableForge app).
+
+    Previously this returned ProgramAnalysis tables OR tool-project tables,
+    never both — once a program had any manual-analysis row at all (even an
+    old, mostly-empty one), tables saved later from TableForge became
+    permanently invisible in Writer. Merging both, newest first, means a
+    table built in either tool always shows up.
+    """
+    # ProgramAnalysis ("manual") tables
     q = db.query(ProgramAnalysis).filter(
         ProgramAnalysis.program_id == program_id,
         ProgramAnalysis.source == "manual",
@@ -1052,11 +1060,9 @@ def get_writer_tables(program_id: str, user: dict = Depends(require_supervisor),
     if user.get("role") != "master_admin":
         q = q.filter(ProgramAnalysis.tenant_id == user["tenant_id"])
     rec = q.order_by(ProgramAnalysis.updated_at.desc()).first()
+    analysis_tabs = list(rec.table_configs or []) if rec else []
 
-    if rec and rec.table_configs:
-        return {"source": "analysis", "table_configs": rec.table_configs}
-
-    # Fallback: tool-projects with tool='analyzer' for this program
+    # tool-projects with tool='analyzer' for this program (TableForge saves)
     from app.models.user_tool_project import UserToolProject
     projs = db.query(UserToolProject).filter(
         UserToolProject.program_id == program_id,
@@ -1070,7 +1076,7 @@ def get_writer_tables(program_id: str, user: dict = Depends(require_supervisor),
     projs = projs.order_by(UserToolProject.updated_at.desc()).all()
 
     if not projs:
-        return {"source": "none", "table_configs": []}
+        return {"source": "analysis", "table_configs": analysis_tabs} if analysis_tabs else {"source": "none", "table_configs": []}
 
     # Convert tool-projects to tabulation format
     tabs = []
@@ -1104,7 +1110,7 @@ def get_writer_tables(program_id: str, user: dict = Depends(require_supervisor),
             "created_at": p.created_at.isoformat() if p.created_at else "",
         })
 
-    return {"source": "tool_projects", "table_configs": tabs}
+    return {"source": "merged", "table_configs": [*analysis_tabs, *tabs]}
 
 
 @router.get("/programs/{program_id}/analysis/status")

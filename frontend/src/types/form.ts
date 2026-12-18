@@ -59,6 +59,7 @@ export interface FormField {
   options?: FieldOption[]      // for single_choice / multiple_choice
   min?: number                 // number / decimal / rating
   max?: number
+  digitLength?: number         // number / decimal: exact digit count required (e.g. 10 for a phone number) — hard-caps typing and errors on Next until met
   autoNow?: boolean            // date/time: prefill with today's date / current time on open
   /** Cascading select: show only options whose {attr} equals the answer of {field}. */
   choiceFilter?: { attr: string; field: string }[]

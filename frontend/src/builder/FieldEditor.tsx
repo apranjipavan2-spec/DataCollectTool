@@ -750,6 +750,7 @@ export default function FieldEditor({ field, sections, onChange, onDelete }: Pro
     if (!choiceTypes.has(newType)) patch.options = undefined
     if (newType !== 'calculated') patch.formula = undefined
     if (!['number', 'decimal', 'rating'].includes(newType)) { patch.min = undefined; patch.max = undefined }
+    if (!['number', 'decimal'].includes(newType)) patch.digitLength = undefined
     if (choiceTypes.has(newType) && !choiceTypes.has(field.type)) patch.options = []
     onChange(patch)
   }
@@ -891,8 +892,35 @@ export default function FieldEditor({ field, sections, onChange, onDelete }: Pro
         </div>
       )}
 
-      {/* Number / Decimal / Rating — Range */}
-      {(field.type === 'number' || field.type === 'decimal' || field.type === 'rating') && (
+      {/* Rating — number of stars (min fixed at 1; max = star count), with a live preview */}
+      {field.type === 'rating' && (() => {
+        const starCount = field.max ?? 5
+        return (
+          <div className={groupCls}>
+            <label className={labelCls}>Number of stars</label>
+            <input
+              className={inputCls}
+              type="number"
+              min={2}
+              max={20}
+              value={starCount}
+              onChange={e => {
+                const n = e.target.value === '' ? 5 : Math.max(2, Math.min(20, Number(e.target.value)))
+                onChange({ min: 1, max: n })
+              }}
+            />
+            <div className="text-xs text-catalan-textMuted mt-1">This is exactly what shows at fill time — try it below.</div>
+            <div className="flex gap-1 mt-2">
+              {Array.from({ length: starCount }, (_, i) => (
+                <span key={i} className="text-2xl text-catalan-border">★</span>
+              ))}
+            </div>
+          </div>
+        )
+      })()}
+
+      {/* Number / Decimal — Range */}
+      {(field.type === 'number' || field.type === 'decimal') && (
         <div className={groupCls}>
           <label className={labelCls}>Range</label>
           <div className="grid grid-cols-2 gap-3">
@@ -904,6 +932,19 @@ export default function FieldEditor({ field, sections, onChange, onDelete }: Pro
               <label className="text-xs text-catalan-textMuted mb-1 block">Max</label>
               <input className={inputCls} type="number" value={field.max ?? ''} onChange={e => onChange({ max: e.target.value === '' ? undefined : Number(e.target.value) })} placeholder="No maximum" />
             </div>
+          </div>
+          <label className="text-xs text-catalan-textMuted mb-1 mt-3 block">Digit limit (optional)</label>
+          <input
+            className={inputCls}
+            type="number"
+            min={1}
+            max={30}
+            value={field.digitLength ?? ''}
+            onChange={e => onChange({ digitLength: e.target.value === '' ? undefined : Math.max(1, Math.min(30, Number(e.target.value))) })}
+            placeholder="e.g. 10 for a phone number"
+          />
+          <div className="text-xs text-catalan-textMuted mt-1">
+            Stops accepting digits once this count is typed. If fewer are entered, Next shows a red error asking for the rest.
           </div>
         </div>
       )}

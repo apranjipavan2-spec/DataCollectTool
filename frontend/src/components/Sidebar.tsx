@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
+import { logout } from '@/lib/api'
 import { useHelp } from '@/help/HelpContext'
 import AppLogo from '@/components/AppLogo'
 import { useLanguage, LANGUAGE_OPTIONS, type AppLanguage } from '@/i18n/LanguageContext'
@@ -48,8 +49,21 @@ const Sidebar: React.FC<SidebarProps> = ({ items, role }) => {
   }
 
   const isActive = (path: string) => {
-    if (path === '/') return location.pathname === '/'
-    return location.pathname === path || location.pathname.startsWith(path + '/')
+    const [itemPath, itemQuery] = path.split('?')
+    if (itemPath === '/') return location.pathname === '/'
+    const pathMatches = location.pathname === itemPath || location.pathname.startsWith(itemPath + '/')
+    if (!pathMatches) return false
+    // Items that share a base path (e.g. "Collect Data" at /collect and "My
+    // Submissions" at /collect?screen=history) are disambiguated by query string:
+    // an item with a query only matches when that exact query is present, and
+    // a plain item (no query) only matches when no sibling's query is the current one.
+    const currentQuery = new URLSearchParams(location.search).toString()
+    if (itemQuery) return currentQuery === new URLSearchParams(itemQuery).toString()
+    return !items.some(i => {
+      if (i.path === path) return false
+      const [siblingPath, siblingQuery] = i.path.split('?')
+      return siblingPath === itemPath && siblingQuery && new URLSearchParams(siblingQuery).toString() === currentQuery
+    })
   }
 
   const navItem = (item: SidebarItem, onClick?: () => void, alwaysLabel = false) => {
@@ -136,12 +150,31 @@ const Sidebar: React.FC<SidebarProps> = ({ items, role }) => {
 
         {/* Role */}
         {role && (
-          <div className="px-2 pb-3 hidden lg:block">
+          <div className="px-2 pb-1 hidden lg:block">
             <div className="flex items-center gap-2 px-2.5 py-2 rounded-md text-[11px]"
               style={{ background: glass.hover, border: `1px solid ${glass.border}` }}>
               <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
               <span className="font-medium capitalize" style={{ color: glass.text }}>{role?.replace('_', ' ')}</span>
             </div>
+          </div>
+        )}
+
+        {/* Logout — only for enumerators, whose screens (FieldApp) use this
+            Sidebar with no TopNav, so this is their only logout control.
+            Other roles already have one in TopNav's user menu; not duplicated
+            here. Never shown while actively filling a form — that screen
+            renders full-screen without this sidebar at all. */}
+        {role === 'enumerator' && (
+          <div className="px-1.5 pb-2">
+            <button
+              onClick={() => { if (window.confirm('Log out?')) logout() }}
+              title="Log out"
+              className="w-full flex items-center gap-3 px-3 py-2 rounded-lg transition-all duration-150 md:justify-center lg:justify-start text-[13px] hover:opacity-80"
+              style={{ color: glass.text }}
+            >
+              <span className="text-[15px] flex-shrink-0">⎋</span>
+              <span className="hidden lg:inline tracking-wide">Log out</span>
+            </button>
           </div>
         )}
       </div>
@@ -229,6 +262,17 @@ const Sidebar: React.FC<SidebarProps> = ({ items, role }) => {
               <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
               <span className="font-medium capitalize" style={{ color: glass.text }}>{role?.replace('_', ' ')}</span>
             </div>
+          )}
+
+          {role === 'enumerator' && (
+            <button
+              onClick={() => { setMobileOpen(false); if (window.confirm('Log out?')) logout() }}
+              className="w-full flex items-center gap-3 px-3 py-2 rounded-lg transition-all text-[13px] hover:opacity-80"
+              style={{ color: glass.text }}
+            >
+              <span>⎋</span>
+              <span>Log out</span>
+            </button>
           )}
         </div>
       </div>

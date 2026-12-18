@@ -85,10 +85,17 @@ function captureGps(): Promise<GpsCoord | null> {
 function validate(field: FormField, value: unknown): string {
   if (field.required && (value === '' || value === null || value === undefined ||
       (Array.isArray(value) && value.length === 0))) return 'This field is required'
-  if ((field.type === 'number' || field.type === 'decimal') && value !== '') {
+  if ((field.type === 'number' || field.type === 'decimal') && value !== '' && value !== null && value !== undefined) {
     const n = Number(value)
     if (field.min !== undefined && n < field.min) return `Minimum value is ${field.min}`
     if (field.max !== undefined && n > field.max) return `Maximum value is ${field.max}`
+    if (field.digitLength) {
+      const len = String(value).replace(/[^0-9]/g, '').length
+      if (len < field.digitLength) {
+        const remaining = field.digitLength - len
+        return `Enter ${remaining} more digit${remaining === 1 ? '' : 's'} — needs ${field.digitLength} digits in total`
+      }
+    }
   }
   return ''
 }

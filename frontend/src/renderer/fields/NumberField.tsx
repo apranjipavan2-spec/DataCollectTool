@@ -4,6 +4,25 @@ import { labelCls, hintCls, numberInputCls, fieldHintCls, requiredCls } from './
 interface Props { field: FormField; value: string; onChange: (v: string) => void }
 
 export default function NumberField({ field, value, onChange }: Props) {
+  const digitLength = field.digitLength
+
+  const handleChange = (raw: string) => {
+    if (!digitLength) { onChange(raw); return }
+    // Hard cap: once `digitLength` digits have been typed, further digits are dropped —
+    // the field simply won't accept more, no error shown yet (that only happens on Next).
+    let digitCount = 0
+    let cut = raw.length
+    for (let i = 0; i < raw.length; i++) {
+      if (/[0-9]/.test(raw[i])) {
+        digitCount++
+        if (digitCount === digitLength) { cut = i + 1; break }
+      }
+    }
+    onChange(raw.slice(0, cut))
+  }
+
+  const typedDigits = digitLength ? String(value ?? '').replace(/[^0-9]/g, '').length : 0
+
   return (
     <div>
       <label className={labelCls}>
@@ -18,7 +37,7 @@ export default function NumberField({ field, value, onChange }: Props) {
         min={field.min}
         max={field.max}
         value={value ?? ''}
-        onChange={e => onChange(e.target.value)}
+        onChange={e => handleChange(e.target.value)}
         placeholder="0"
       />
       {(field.min !== undefined || field.max !== undefined) && (
@@ -27,6 +46,9 @@ export default function NumberField({ field, value, onChange }: Props) {
           {field.min !== undefined && field.max !== undefined && ' · '}
           {field.max !== undefined && `Max: ${field.max}`}
         </div>
+      )}
+      {digitLength !== undefined && (
+        <div className={fieldHintCls}>{typedDigits} / {digitLength} digits</div>
       )}
     </div>
   )

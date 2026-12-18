@@ -1,4 +1,4 @@
-import { useState, lazy, Suspense } from 'react'
+import { useState, useRef, useEffect, lazy, Suspense } from 'react'
 import type { FormField } from '@/types/form'
 import { labelCls, hintCls, captureButtonCls, fieldErrorCls, requiredCls } from './styles'
 import EmojiIcon from '@/components/EmojiIcon'
@@ -10,22 +10,51 @@ interface Props { field: FormField; value: GpsValue | null; onChange: (v: GpsVal
 
 export default function GpsField({ field, value, onChange }: Props) {
   const [loading, setLoading] = useState(false)
+  const [watching, setWatching] = useState(false)
   const [error, setError] = useState('')
+  const watchIdRef = useRef<number | null>(null)
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
+  const valueRef = useRef(value)
+  valueRef.current = value
+
+  const stopWatch = () => {
+    if (watchIdRef.current != null) {
+      navigator.geolocation.clearWatch(watchIdRef.current)
+      watchIdRef.current = null
+    }
+    setWatching(false)
+  }
+
+  useEffect(() => () => stopWatch(), [])
 
   const capture = () => {
+    stopWatch()
     setLoading(true)
     setError('')
-    navigator.geolocation.getCurrentPosition(
+    watchIdRef.current = navigator.geolocation.watchPosition(
       pos => {
-        onChange({
+        setLoading(false)
+        setWatching(true)
+        const next = {
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
           accuracy: Math.round(pos.coords.accuracy),
-        })
-        setLoading(false)
+        }
+        // Weak signal is still recorded as an approximate fix; a later,
+        // more accurate fix during the survey overwrites it — never discarded.
+        const current = valueRef.current
+        if (!current || next.accuracy <= current.accuracy) {
+          onChangeRef.current(next)
+        }
       },
-      err => { setError(err.message); setLoading(false) },
-      { enableHighAccuracy: true, timeout: 15000 }
+      err => {
+        // No fix at all yet (e.g. permission denied) — only then surface an error.
+        if (!valueRef.current) setError(err.message)
+        setLoading(false)
+        stopWatch()
+      },
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
     )
   }
 
@@ -37,10 +66,21 @@ export default function GpsField({ field, value, onChange }: Props) {
       </label>
       {field.hint && <div className={hintCls}>{field.hint}</div>}
 
-      <button onClick={capture} disabled={loading} className={captureButtonCls}>
-        <span className="text-3xl"><EmojiIcon e="📍" /></span>
-        <span>{loading ? 'Getting location…' : value ? 'Retake GPS' : 'Capture GPS'}</span>
-      </button>
+      <div className="flex gap-2">
+        <button onClick={capture} disabled={loading || watching} className={captureButtonCls}>
+          <span className="text-3xl"><EmojiIcon e="📍" /></span>
+          <span>{loading ? 'Getting location…' : watching ? 'Improving accuracy…' : value ? 'Retake GPS' : 'Capture GPS'}</span>
+        </button>
+        {watching && (
+          <button
+            onClick={stopWatch}
+            className="flex-shrink-0 text-xs px-2.5 py-1.5 rounded-lg border border-catalan-border text-catalan-text-secondary hover:bg-catalan-surface transition-colors"
+            title="Stop improving accuracy and keep the current fix"
+          >
+            Stop
+          </button>
+        )}
+      </div>
 
       {value && (
         <div className="flex items-center gap-2 mt-2">
@@ -48,7 +88,7 @@ export default function GpsField({ field, value, onChange }: Props) {
             {value.lat.toFixed(6)}, {value.lng.toFixed(6)} · ±{value.accuracy}m
           </div>
           <button
-            onClick={() => onChange(null)}
+            onClick={() => { stopWatch(); onChange(null) }}
             className="flex-shrink-0 text-xs px-2.5 py-1.5 rounded-lg border border-catalan-error/30 text-catalan-error hover:bg-catalan-error/10 transition-colors"
             title="Clear GPS"
           >

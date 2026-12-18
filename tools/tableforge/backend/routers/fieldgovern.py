@@ -2,12 +2,15 @@
 
 import os
 import json
+import logging
 import uuid
 from typing import Optional
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 from ..shared import (datasets, custom_metrics, custom_bins, audit_logs, annotations,
                       column_type_overrides, CACHE_DIR, sanitize_for_json, add_audit_log, _is_multi_choice)
@@ -28,16 +31,26 @@ async def _fetch_fg_column_labels(base: str, form_id: str, token: str, verify: b
             resp = await client.get(f"{base}/api/v1/forms/{form_id}",
                                      headers={"Authorization": f"Bearer {token}"})
         if resp.status_code != 200:
+            logger.warning("FieldGovern column-label fetch failed for form %s: HTTP %s", form_id, resp.status_code)
             return {}
         schema = (resp.json() or {}).get("json_schema") or {}
         labels = {}
-        for section in schema.get("sections", []):
-            for f in section.get("fields", []):
-                fname = f.get("name", "")
-                if fname:
-                    labels[fname] = f.get("label", fname)
+        # Depth-first through subsections too — a label map built only from
+        # top-level fields silently drops every question inside a subsection,
+        # which then shows as its raw field code everywhere downstream.
+        def walk(sections):
+            for s in sections or []:
+                for f in s.get("fields", []):
+                    fname = f.get("name") or f.get("id") or ""
+                    label = (f.get("label") or "").strip()
+                    if fname and label:
+                        labels[fname] = label
+                if s.get("subsections"):
+                    walk(s["subsections"])
+        walk(schema.get("sections", []))
         return labels
     except Exception:
+        logger.exception("FieldGovern column-label fetch raised for form %s", form_id)
         return {}
 
 
@@ -134,6 +147,16 @@ async def import_from_fg(body: FGImportBody):
                 column_labels = await _fetch_fg_column_labels(base, body.form_id, body.token, bool(not internal_base))
             elif body.program_id:
                 column_labels = await _fetch_fg_program_column_labels(base, body.program_id, body.token, bool(not internal_base))
+
+            if not column_labels:
+                # Not fatal — columns still load with their raw field codes as
+                # names — but surface it instead of silently showing codes
+                # everywhere with no indication why labels never arrived.
+                logger.warning(
+                    "No FieldGovern question labels resolved for %s %s — columns will show raw field codes.",
+                    "form" if body.form_id else "program", source_id,
+                )
+                yield f"data: {json.dumps({'step': 'extracting', 'message': 'Could not fetch question labels from FieldGovern — columns will show raw field codes.', 'percent': 72})}\n\n"
 
             columns = []
             for i, col in enumerate(df.columns):

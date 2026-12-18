@@ -482,7 +482,18 @@ export default function FgWriter() {
           title="FG Writer"
           breadcrumbs={[{ label: 'FG Writer' }]}
           rightContent={
-            <ProgramPicker value={programId} onChange={onProgramChange} />
+            <div className="flex items-center gap-2">
+              <ProgramPicker value={programId} onChange={onProgramChange} />
+              {programId && (
+                <button
+                  onClick={reload}
+                  title="Reload this program's tables — use this if a table you just saved in Analyzer/TableForge isn't showing up yet"
+                  className="text-xs px-2.5 py-1.5 rounded-lg border border-catalan-border text-catalan-textMuted hover:bg-catalan-hover transition-colors"
+                >
+                  ↻ Refresh tables
+                </button>
+              )}
+            </div>
           }
         />
         <main className="flex-1 overflow-auto">

@@ -15,6 +15,7 @@ import FieldEditor from './FieldEditor'
 import SkipLogicEditor from './SkipLogicEditor'
 import VersionHistoryPanel from './VersionHistoryPanel'
 import AiFormBuilderModal from './AiFormBuilderModal'
+import FieldLivePreview from './FieldLivePreview'
 import Sidebar from '@/components/Sidebar'
 import TopNav from '@/components/TopNav'
 import { Button, Alert, SkeletonBlock } from '@/components/ui'
@@ -55,6 +56,7 @@ export default function FormBuilder() {
   const [saveError, setSaveError]   = useState('')
   const [validationErrors, setValidationErrors] = useState<string[]>([])
   const [showLeftPanel, setShowLeftPanel]     = useState(false)
+  const [showFieldPreview, setShowFieldPreview] = useState(false)
   const [showVersions, setShowVersions]       = useState(tabFromUrl === 'versions')
 
   // ── Collapse, inline-edit & delete-confirm state ─────────────────────────
@@ -133,6 +135,8 @@ export default function FormBuilder() {
   // ── Drag state ───────────────────────────────────────────────────────────
   const [dragSrc, setDragSrc] = useState<{ sectionId: string; fieldId: string } | null>(null)
   const [dragOver, setDragOver] = useState<{ sectionId: string; fieldId: string } | null>(null)
+  const [dragSrcSection, setDragSrcSection] = useState<string | null>(null)
+  const [dragOverSection, setDragOverSection] = useState<string | null>(null)
 
   // ── Left panel resize ────────────────────────────────────────────────────
   const [panelWidth, setPanelWidth] = useState(256)   // px — default 256 (w-64)
@@ -165,6 +169,7 @@ export default function FormBuilder() {
   const [importingExcel, setImportingExcel] = useState(false)
   const [importSummary, setImportSummary]   = useState<{ title: string; sections: number; fields: number } | null>(null)
   const [showAiBuilder, setShowAiBuilder]   = useState(false)
+  const [showMoreMenu, setShowMoreMenu]     = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const currentSection = (() => {
@@ -213,7 +218,15 @@ export default function FormBuilder() {
           if (localDraft && localDraft.schema?.sections?.length) setDraft(localDraft)
         })
         .catch(err => setFormLoadError(err.response?.data?.detail ?? 'Failed to load form'))
-        .finally(() => { setFormLoading(false); isInitRef.current = false })
+        .finally(() => {
+          setFormLoading(false)
+          // Deferred one tick: setSchema(loaded) above and this both land in the
+          // same render. Flipping the ref here (synchronously) would let the
+          // autosave effect below see isInitRef already false on THAT render,
+          // misreading "form just loaded" as "user made an edit" and writing a
+          // spurious localStorage draft that falsely flags as unsaved on reopen.
+          setTimeout(() => { isInitRef.current = false }, 0)
+        })
     } else {
       const saved = loadFormDraft(null)
       if (saved && saved.schema?.sections?.length) setDraft(saved)
@@ -418,6 +431,25 @@ export default function FormBuilder() {
       if (!draggedField) return s
       return { ...s, sections: withInsert(step1) }
     })
+  }
+
+  // Reorder sections among their siblings (top-level sections among each other,
+  // or subsections within their shared parent) — drag one onto another to drop
+  // it there, same gesture as reordering questions.
+  const moveSectionToIndex = (srcId: string, dstId: string) => {
+    if (srcId === dstId) return
+    const reorder = (secs: FormSection[]): FormSection[] => {
+      if (secs.some(s => s.id === srcId) && secs.some(s => s.id === dstId)) {
+        const arr = [...secs]
+        const srcIdx = arr.findIndex(s => s.id === srcId)
+        const [moved] = arr.splice(srcIdx, 1)
+        const dstIdx = arr.findIndex(s => s.id === dstId)
+        arr.splice(dstIdx, 0, moved)
+        return arr
+      }
+      return secs.map(s => s.subsections?.length ? { ...s, subsections: reorder(s.subsections) } : s)
+    }
+    setSchema(s => ({ ...s, sections: reorder(s.sections) }))
   }
 
   // ── Excel import ──────────────────────────────────────────────────────────
@@ -645,16 +677,29 @@ export default function FormBuilder() {
     const canDelete      = isTopLevel ? schema.sections.length > 1 : true
     const hasCondition   = !!sec.skipLogic
 
+    const isSectionDragOver = dragOverSection === sec.id && dragSrcSection !== sec.id
+    const isSectionDragging = dragSrcSection === sec.id
+
     return (
       <div key={sec.id}>
         {/* Section / Sub-section header */}
         <div
+          draggable
+          onDragStart={e => { setDragSrcSection(sec.id); e.dataTransfer.effectAllowed = 'move' }}
+          onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setDragOverSection(sec.id) }}
+          onDragLeave={() => setDragOverSection(null)}
+          onDrop={e => { e.preventDefault(); if (dragSrcSection) moveSectionToIndex(dragSrcSection, sec.id); setDragSrcSection(null); setDragOverSection(null) }}
+          onDragEnd={() => { setDragSrcSection(null); setDragOverSection(null) }}
           onClick={() => { setSelectedSection(sec.id); setSelectedField(null) }}
           style={{ paddingLeft: `${depth === 0 ? 8 : 4 + depth * 12}px` }}
-          className={`flex items-center gap-1 pr-2 py-2 cursor-pointer transition-colors group ${
-            isActive ? 'bg-catalan-hover' : 'hover:bg-catalan-hover/50'
-          } ${depth > 0 ? 'border-l-2 border-catalan-border/40 ml-2' : ''}`}
+          className={`flex items-center gap-1 pr-2 py-2 cursor-pointer transition-colors group border-l-2 ${
+            isSectionDragOver ? 'border-catalan-primary/60 bg-catalan-primary/10' :
+            depth > 0 ? 'border-catalan-border/40' : 'border-transparent'
+          } ${isActive && !isSectionDragOver ? 'bg-catalan-hover' : !isSectionDragOver ? 'hover:bg-catalan-hover/50' : ''} ${depth > 0 ? 'ml-2' : ''} ${isSectionDragging ? 'opacity-40' : ''}`}
         >
+          {/* Drag handle */}
+          <span className="text-catalan-textMuted/40 text-xs cursor-grab active:cursor-grabbing flex-shrink-0 select-none">⠿</span>
+
           {/* Collapse toggle */}
           <button
             onClick={e => { e.stopPropagation(); toggleCollapse(sec.id) }}
@@ -858,47 +903,65 @@ export default function FormBuilder() {
             </div>
 
             {/* Bottom Actions */}
-            <div className="p-3 border-t border-catalan-border space-y-2 flex-shrink-0">
-              <Button onClick={() => setShowTypeMenu(true)} size="sm" fullWidth>+ Add Question</Button>
-              <Button onClick={addSection} variant="secondary" size="sm" fullWidth>+ Add Section</Button>
-
-              <button
-                onClick={() => setShowAiBuilder(true)}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-gradient-to-r from-catalan-primary to-purple-600 text-white text-xs font-semibold hover:opacity-90 transition-opacity shadow-sm"
-              >
-                <span><EmojiIcon e="🤖" /></span> Generate Form with AI
-              </button>
-
-              <div className="flex items-center gap-1.5 mb-1" data-help-id="import-excel-btn">
-                <InfoButton topicId="import-excel" />
-                <span className="text-xs text-catalan-textMuted">Import form from Excel</span>
-              </div>
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                disabled={importingExcel}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-dashed border-catalan-primary/50 text-catalan-primary text-xs font-medium hover:bg-catalan-primary/10 hover:border-catalan-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {importingExcel ? <><span className="animate-spin">⟳</span><span>Importing…</span></> : <><span><EmojiIcon e="📊" /></span><span>Import from Excel</span></>}
-              </button>
-              <input ref={fileInputRef} type="file" accept=".xlsx,.xls" className="hidden"
-                onChange={e => { const f = e.target.files?.[0]; if (f) handleImportExcel(f) }} />
-              <div className="flex items-center gap-1.5">
-                <a
-                  href="/FieldGovern_Form_Template.xlsx"
-                  download
-                  className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-catalan-textMuted text-xs font-medium hover:text-catalan-primary hover:bg-catalan-primary/5 transition-colors"
-                  title="Download a blank XLSForm template with one example row per field type"
-                >
-                  <span><EmojiIcon e="⬇️" /></span><span>Blank template</span>
-                </a>
+            <div className="p-3 border-t border-catalan-border space-y-2 flex-shrink-0 relative">
+              <div className="flex items-center gap-2">
+                <Button onClick={() => setShowTypeMenu(true)} size="sm" className="flex-1">+ Add Question</Button>
+                <Button onClick={addSection} variant="secondary" size="sm" className="flex-1">+ Add Section</Button>
                 <button
-                  onClick={handleDownloadMyForm}
-                  className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-catalan-primary text-xs font-medium border border-catalan-primary/40 hover:bg-catalan-primary/10 transition-colors"
-                  title="Download THIS form as an XLSForm (.xlsx) — re-importable"
+                  onClick={() => setShowMoreMenu(v => !v)}
+                  title="More: AI generation, Excel import/export"
+                  className={`flex-shrink-0 w-8 h-8 flex items-center justify-center rounded-lg border text-sm transition-colors ${
+                    showMoreMenu ? 'bg-catalan-hover border-catalan-primary text-catalan-primary' : 'border-catalan-border text-catalan-textMuted hover:bg-catalan-hover'
+                  }`}
                 >
-                  <span><EmojiIcon e="📥" /></span><span>Download my form</span>
+                  ⋯
                 </button>
               </div>
+
+              {showMoreMenu && (
+                <>
+                  <div className="fixed inset-0 z-10" onClick={() => setShowMoreMenu(false)} />
+                  <div className="absolute bottom-full left-3 right-3 mb-2 z-20 bg-catalan-bg border border-catalan-border rounded-lg shadow-lg p-2 space-y-2">
+                    <button
+                      onClick={() => { setShowAiBuilder(true); setShowMoreMenu(false) }}
+                      className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-gradient-to-r from-catalan-primary to-purple-600 text-white text-xs font-semibold hover:opacity-90 transition-opacity shadow-sm"
+                    >
+                      <span><EmojiIcon e="🤖" /></span> Generate Form with AI
+                    </button>
+
+                    <div className="flex items-center gap-1.5" data-help-id="import-excel-btn">
+                      <InfoButton topicId="import-excel" />
+                      <span className="text-xs text-catalan-textMuted">Import form from Excel</span>
+                    </div>
+                    <button
+                      onClick={() => { fileInputRef.current?.click(); setShowMoreMenu(false) }}
+                      disabled={importingExcel}
+                      className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-dashed border-catalan-primary/50 text-catalan-primary text-xs font-medium hover:bg-catalan-primary/10 hover:border-catalan-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {importingExcel ? <><span className="animate-spin">⟳</span><span>Importing…</span></> : <><span><EmojiIcon e="📊" /></span><span>Import from Excel</span></>}
+                    </button>
+                    <input ref={fileInputRef} type="file" accept=".xlsx,.xls" className="hidden"
+                      onChange={e => { const f = e.target.files?.[0]; if (f) handleImportExcel(f) }} />
+                    <div className="flex items-center gap-1.5">
+                      <a
+                        href="/FieldGovern_Form_Template.xlsx"
+                        download
+                        className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-catalan-textMuted text-xs font-medium hover:text-catalan-primary hover:bg-catalan-primary/5 transition-colors"
+                        title="Download a blank XLSForm template with one example row per field type"
+                      >
+                        <span><EmojiIcon e="⬇️" /></span><span>Blank template</span>
+                      </a>
+                      <button
+                        onClick={() => { handleDownloadMyForm(); setShowMoreMenu(false) }}
+                        className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-catalan-primary text-xs font-medium border border-catalan-primary/40 hover:bg-catalan-primary/10 transition-colors"
+                        title="Download THIS form as an XLSForm (.xlsx) — re-importable"
+                      >
+                        <span><EmojiIcon e="📥" /></span><span>Download my form</span>
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
 
               {importSummary && (
                 <div className="flex items-start gap-2 px-2 py-1.5 rounded-lg bg-catalan-success/10 border border-catalan-success/30">
@@ -967,7 +1030,8 @@ export default function FormBuilder() {
                 </span>
                 <Button variant="secondary" size="sm" onClick={() => setShowForms(true)} title="My Forms">📂</Button>
                 <Button variant="secondary" size="sm" onClick={() => setShowTranslate(true)} title="Translate form labels">🌐</Button>
-                <Button variant="secondary" size="sm" onClick={() => window.location.href = '/collect'} title="Preview form">👁</Button>
+                <Button variant="secondary" size="sm" onClick={() => setShowFieldPreview(true)} disabled={!currentField}
+                  title={currentField ? 'Preview this question as it will look when filling the form' : 'Select a question to preview'}>👁</Button>
                 <Button onClick={handleSave} disabled={saving} size="sm" title="Save form"
                   className={saved ? '!bg-catalan-success !text-catalan-bg !border-catalan-success hover:!bg-catalan-success' : ''}>
                   {saving ? '…' : saved ? '✓' : '💾 Save'}
@@ -1023,6 +1087,9 @@ export default function FormBuilder() {
             window.location.href = `/builder?formId=${generatedFormId}`
           }}
         />
+      )}
+      {showFieldPreview && currentField && (
+        <FieldLivePreview field={currentField} onClose={() => setShowFieldPreview(false)} />
       )}
     </div>
   )

@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react'
 import type { FormListItem, ProgramListItem } from '@/types/api'
+import type { FormField, FormSchema } from '@/types/form'
+import { getAllFieldsInOrder } from '@/lib/formUtils'
 import { getStorage } from '@/storage'
 import InfoButton from '@/help/InfoButton'
 import api, { getStoredUser, apiErrorMessage } from '@/lib/api'
@@ -29,7 +31,7 @@ const MiniMap = lazy(() => import('@/renderer/fields/MiniMap'))
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
-interface Form {
+export interface Form {
   id: string
   title: string
   version: number
@@ -40,7 +42,7 @@ interface Form {
   public_token?: string | null
 }
 
-interface Submission {
+export interface Submission {
   id: string
   form_id: string
   form_title: string
@@ -56,6 +58,9 @@ interface Submission {
   is_duplicate?: boolean
   duplicate_of?: string | null
   data_json?: Record<string, unknown>
+  /** Only present when a question-answer filter is active (`answer_field` param) —
+   * that question's raw value for this row, for display + server-side sort. */
+  answer_value?: string | null
 }
 
 export interface DuplicateGroupSub {
@@ -101,7 +106,7 @@ interface SubmissionSummary {
   by_form: { form_id: string; form_title: string; count: number }[]
 }
 
-interface SubDetail extends Submission {
+export interface SubDetail extends Submission {
   form_version: string
   serial_no: number | null
   data_json: Record<string, unknown>
@@ -210,6 +215,42 @@ function renderFieldValue(val: unknown, media?: NonNullable<SubDetail['media']>[
   return String(val)
 }
 
+/** A repeat_group's value is an array of row objects keyed by its children's
+ * field names — show each row question-by-question with real labels (and
+ * resolved choice labels), not the raw JSON blob `renderFieldValue` would fall
+ * back to for an array of objects. */
+function renderRepeatGroupRows(rows: unknown, childFields: FormField[]): React.ReactNode {
+  if (!Array.isArray(rows) || rows.length === 0) return <span className="text-catalan-textMuted italic">No entries</span>
+  const childMap: Record<string, FormField> = {}
+  for (const f of childFields) childMap[f.name] = f
+  return (
+    <div className="space-y-2">
+      {rows.map((row, i) => {
+        if (!row || typeof row !== 'object') return null
+        const entries = Object.entries(row as Record<string, unknown>).filter(([k]) => k !== '_id')
+        return (
+          <div key={i} className="border border-catalan-border rounded-lg p-2.5">
+            <div className="text-xs font-medium text-catalan-textMuted mb-1.5">Entry {i + 1}</div>
+            <div className="space-y-1">
+              {entries.map(([k, v]) => {
+                const cf = childMap[k]
+                const isChoice = cf?.options && (cf.type === 'single_choice' || cf.type === 'multiple_choice')
+                const display = isChoice && v !== null && v !== undefined ? resolveAnswer(cf, v) : v
+                return (
+                  <div key={k} className="flex gap-2 text-sm">
+                    <span className="text-catalan-textMuted flex-shrink-0 min-w-[40%]">{cf?.label ?? k}</span>
+                    <span className="text-catalan-text">{renderFieldValue(display)}</span>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 // ── Comments Thread ────────────────────────────────────────────────────────
 
 interface Comment { id: string; author_name: string; author_role: string; body: string; created_at: string | null }
@@ -270,7 +311,7 @@ function CommentsThread({ submissionId }: { submissionId: string }) {
 
 // ── Submission Detail Modal ────────────────────────────────────────────────
 
-function SubmissionDetailModal({
+export function SubmissionDetailModal({
   sub, forms, onClose, onFlag, isEnumerator = false, canDelete = false, onDelete,
 }: {
   sub: SubDetail
@@ -534,7 +575,10 @@ function SubmissionDetailModal({
                         {field?.label && <span className="opacity-50 font-mono"> · {key}</span>}
                       </div>
                       <div className="text-sm text-catalan-text">
-                        {hasValue ? renderFieldValue(displayVal, sub.media?.find(m => m.field_name === key)) : <span className="text-catalan-textMuted italic">Not answered</span>}
+                        {!hasValue ? <span className="text-catalan-textMuted italic">Not answered</span>
+                          : field?.type === 'repeat_group' && field.fields
+                          ? renderRepeatGroupRows(val, field.fields)
+                          : renderFieldValue(displayVal, sub.media?.find(m => m.field_name === key))}
                       </div>
                     </div>
                   )
@@ -714,6 +758,11 @@ export default function Dashboard() {
   const [submissions, setSubmissions] = useState<Submission[]>([])
   const [recentSubmissions, setRecentSubmissions] = useState<Submission[]>([])
   const [summary, setSummary] = useState<SubmissionSummary | null>(null)
+  // /submissions/summary is supervisor+ only (org-wide totals + per-enumerator
+  // breakdown would leak other staff's counts) — enumerators get their own
+  // count from the regular list endpoint's `total`, which is already scoped
+  // to their own submissions server-side.
+  const [enumOwnTotal, setEnumOwnTotal] = useState<number | null>(null)
   const [subsLoaded, setSubsLoaded] = useState(false)
   const [subsLoading, setSubsLoading] = useState(false)
   const [subsTotal, setSubsTotal] = useState(0)
@@ -729,6 +778,12 @@ export default function Dashboard() {
   const [filterDupSuspect, setFilterDupSuspect] = useState(false)
   const [filterBackcheck, setFilterBackcheck] = useState(false)
   const [exportingCsv, setExportingCsv] = useState(false)
+
+  // Filter by a specific question's answer (server-side — submissions load
+  // slim, so data_json isn't in memory client-side to filter on).
+  const [answerFieldOptions, setAnswerFieldOptions] = useState<{ key: string; label: string }[]>([])
+  const [filterAnswerField, setFilterAnswerField] = useState('')
+  const [filterAnswerValue, setFilterAnswerValue] = useState('')
 
   // Submission pagination + sort
   const [subPage, setSubPage] = useState(1)
@@ -951,6 +1006,10 @@ export default function Dashboard() {
         // overview without waiting for the user to open the Team tab.
         getWithRetry('/users/?page_size=200').then(r => setTeam(r.data.items ?? r.data.users ?? [])).catch(() => {}),
       )
+    } else {
+      calls.push(
+        getWithRetry('/submissions/?page_size=1&slim=true').then(r => setEnumOwnTotal(r.data.total ?? 0)).catch(() => {}),
+      )
     }
     Promise.allSettled(calls).then(results => {
       const failed = results.filter(r => r.status === 'rejected') as PromiseRejectedResult[]
@@ -998,6 +1057,19 @@ export default function Dashboard() {
     }
   }, [tab])
 
+  // Load the selected form's questions for the answer-filter dropdown.
+  useEffect(() => {
+    setFilterAnswerField(''); setFilterAnswerValue('')
+    if (!filterForm) { setAnswerFieldOptions([]); return }
+    api.get(`/forms/${filterForm}`).then(({ data }) => {
+      const schema: FormSchema = data.json_schema
+      const fields = getAllFieldsInOrder(schema?.sections || [])
+        .filter(f => f.type !== 'note' && f.type !== 'repeat_group')
+        .map(f => ({ key: f.name, label: f.label || f.name }))
+      setAnswerFieldOptions(fields)
+    }).catch(() => setAnswerFieldOptions([]))
+  }, [filterForm])
+
   // Filtered submissions
   const filteredSubs = useMemo(() => submissions.filter(s => {
     if (filterForm && s.form_id !== filterForm) return false
@@ -1043,9 +1115,13 @@ export default function Dashboard() {
 
   // Sort handlers (toggle dir if same key, else set new key asc)
   const handleSubSort = (key: string) => {
-    if (subSortKey === key) setSubSortDir(d => d === 'asc' ? 'desc' : 'asc')
-    else { setSubSortKey(key as keyof Submission); setSubSortDir('asc') }
+    const nextDir = subSortKey === key ? (subSortDir === 'asc' ? 'desc' : 'asc') : 'asc'
+    setSubSortDir(nextDir)
+    setSubSortKey(key as keyof Submission)
     setSubPage(1)
+    // The question-answer column isn't in the slim payload to sort client-side —
+    // every other column already is, and just re-sorts the loaded page in place.
+    if (key === 'answer_value') loadSubmissions(1, showMarkedDuplicates, nextDir)
   }
 
   const handleTeamSort = (key: string) => {
@@ -1080,11 +1156,11 @@ export default function Dashboard() {
   }, [summary, submissions])
 
   const stats = useMemo(() => ({
-    totalSubs: summary?.total ?? submissions.length,
+    totalSubs: summary?.total ?? (isEnumerator ? enumOwnTotal ?? submissions.length : submissions.length),
     totalForms: forms.length,
     teamSize: team.length,
     flagged: summary?.flagged ?? submissions.filter(s => s.status === 'flagged').length,
-  }), [summary, submissions, forms, team])
+  }), [summary, submissions, forms, team, isEnumerator, enumOwnTotal])
 
   const enumeratorStats = useMemo(() => {
     // Build per-status breakdown from loaded submissions array
@@ -1458,7 +1534,7 @@ export default function Dashboard() {
     )
   }
 
-  const loadSubmissions = async (page = 1, dupOnly = showMarkedDuplicates) => {
+  const loadSubmissions = async (page = 1, dupOnly = showMarkedDuplicates, answerSortDir?: 'asc' | 'desc') => {
     setSubsLoading(true)
     try {
       const params = new URLSearchParams({ page_size: String(SUB_PAGE_SIZE), page: String(page), slim: 'true' })
@@ -1467,6 +1543,14 @@ export default function Dashboard() {
       if (dateFrom) params.set('date_from', dateFrom)
       if (dateTo) params.set('date_to', dateTo)
       if (dupOnly) params.set('duplicate_only', 'true')
+      if (filterAnswerField && filterAnswerValue) {
+        params.set('answer_field', filterAnswerField)
+        params.set('answer_value', filterAnswerValue)
+        if (answerSortDir || subSortKey === 'answer_value') {
+          params.set('sort_by', filterAnswerField)
+          params.set('sort_dir', answerSortDir ?? subSortDir)
+        }
+      }
       const r = await api.get(`/submissions/?${params}`)
       const items = r.data.items ?? r.data.submissions ?? []
       setSubmissions(items)
@@ -2284,6 +2368,40 @@ export default function Dashboard() {
                     </Select>
                   </div>
                 </div>
+                {/* Row 1b: Filter by a question's answer — needs a form picked first */}
+                {filterForm && answerFieldOptions.length > 0 && (
+                  <div className="flex gap-3 items-end mb-3">
+                    <div className="flex-1 min-w-0">
+                      <label className="text-xs text-catalan-textMuted block mb-1">Question</label>
+                      <Select
+                        value={filterAnswerField}
+                        onChange={e => setFilterAnswerField(e.target.value)}
+                        className="w-full bg-catalan-hover border border-catalan-border rounded-lg px-3 py-2 text-sm text-catalan-text focus:outline-none focus:border-catalan-primary"
+                      >
+                        <option value="">Filter by a question's answer…</option>
+                        {answerFieldOptions.map(f => <option key={f.key} value={f.key}>{f.label}</option>)}
+                      </Select>
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <label className="text-xs text-catalan-textMuted block mb-1">Answer contains</label>
+                      <input
+                        value={filterAnswerValue}
+                        onChange={e => setFilterAnswerValue(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Enter' && filterAnswerField) loadSubmissions(1) }}
+                        disabled={!filterAnswerField}
+                        placeholder="e.g. Bengaluru"
+                        className="w-full bg-catalan-hover border border-catalan-border rounded-lg px-3 py-2 text-sm text-catalan-text placeholder-catalan-textMuted focus:outline-none focus:border-catalan-primary disabled:opacity-50"
+                      />
+                    </div>
+                    <Button
+                      variant="secondary" size="sm"
+                      disabled={!filterAnswerField || !filterAnswerValue}
+                      onClick={() => loadSubmissions(1)}
+                    >
+                      Apply
+                    </Button>
+                  </div>
+                )}
                 {/* Row 2: Dates + actions — wrap naturally */}
                 <div className="flex flex-wrap gap-2 items-center">
                   <div className="flex gap-2 items-end">
@@ -2305,11 +2423,15 @@ export default function Dashboard() {
                         className="bg-catalan-hover border border-catalan-border rounded-lg px-3 py-2 text-sm text-catalan-text focus:outline-none focus:border-catalan-primary"
                       />
                     </div>
-                    {(dateFrom || dateTo || search || filterForm) && (
+                    {(dateFrom || dateTo || search || filterForm || filterAnswerField) && (
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => { setSearch(''); setFilterForm(''); setDateFrom(''); setDateTo(''); setSubPage(1) }}
+                        onClick={() => {
+                          setSearch(''); setFilterForm(''); setDateFrom(''); setDateTo(''); setSubPage(1)
+                          setFilterAnswerField(''); setFilterAnswerValue('')
+                          loadSubmissions(1)
+                        }}
                       >
                         Clear
                       </Button>
@@ -2526,6 +2648,7 @@ export default function Dashboard() {
                           { key: 'id',                    label: 'ID' },
                           { key: 'form_id',               label: 'Form' },
                           { key: 'respondent',            label: 'Name' },
+                          ...(filterAnswerField ? [{ key: 'answer_value', label: answerFieldOptions.find(f => f.key === filterAnswerField)?.label ?? 'Answer', sortable: true }] : []),
                           { key: 'enumerator_name',       label: 'Enumerator', sortable: true },
                           { key: 'status',                label: 'Status',     sortable: true },
                           { key: 'server_received_at',    label: 'Received',   sortable: true },
@@ -2549,7 +2672,7 @@ export default function Dashboard() {
                     <tbody>
                       {filteredSubs.length === 0 ? (
                         <tr>
-                          <td colSpan={isEnumerator ? 8 : 9} className="text-center py-10 text-catalan-textMuted text-sm">
+                          <td colSpan={(isEnumerator ? 8 : 9) + (filterAnswerField ? 1 : 0)} className="text-center py-10 text-catalan-textMuted text-sm">
                             {'No submissions match your filters'}
                           </td>
                         </tr>
@@ -2580,6 +2703,9 @@ export default function Dashboard() {
                             <td className="px-3 py-2 font-mono text-xs text-catalan-textMuted cursor-pointer" onClick={() => openDetail(sub.id)}>{sub.id.slice(0, 8)}…</td>
                             <td className="px-3 py-2 text-catalan-text cursor-pointer" onClick={() => openDetail(sub.id)}>{sub.form_title || forms.find(f => f.id === sub.form_id)?.title || '—'}</td>
                             <td className="px-3 py-2 text-catalan-text cursor-pointer" onClick={() => openDetail(sub.id)}>{sub.respondent || <span className="text-catalan-textMuted">—</span>}</td>
+                            {filterAnswerField && (
+                              <td className="px-3 py-2 text-catalan-text cursor-pointer" onClick={() => openDetail(sub.id)}>{sub.answer_value ?? <span className="text-catalan-textMuted">—</span>}</td>
+                            )}
                             <td className="px-3 py-2 text-catalan-text cursor-pointer" onClick={() => openDetail(sub.id)}>{sub.enumerator_name}</td>
                             <td className="px-3 py-2 cursor-pointer" onClick={() => openDetail(sub.id)}>
                               <div className="flex items-center gap-1 flex-wrap">

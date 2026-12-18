@@ -83,6 +83,10 @@ def list_submissions(
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
     q: Optional[str] = None,
+    answer_field: Optional[str] = None,
+    answer_value: Optional[str] = None,
+    sort_by: Optional[str] = None,
+    sort_dir: str = "desc",
     page: int = 1,
     page_size: int = 50,
     backcheck_required: Optional[bool] = None,
@@ -141,6 +145,13 @@ def list_submissions(
         if date_to:
             end = datetime.fromisoformat(date_to).replace(hour=23, minute=59, second=59)
             query = query.filter(Submission.server_received_at <= end)
+        if answer_field and answer_value:
+            # Filter by a specific question's answer (e.g. "only households in
+            # Bengaluru") — case-insensitive partial match, same JSONB ->> text
+            # accessor used elsewhere in this file (works for both choice codes
+            # and free text; encrypted is_identifier fields won't match, same
+            # known limitation as the `q=` search above).
+            query = query.filter(Submission.data_json[answer_field].astext.ilike(f"%{answer_value}%"))
         if q:
             # NOTE: this cast-to-text search still matches User.name/phone and any
             # still-plaintext (non-identifier) answer content. It will NOT match a
@@ -160,7 +171,16 @@ def list_submissions(
                 )
             )
         total = query.count()
-        rows = query.order_by(Submission.server_received_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
+        # Sorting by a fixed column (date/enumerator/status/serial_no) is handled
+        # client-side on the loaded page; sort_by is only used here for a
+        # question's own answer, which isn't present in the slim payload at all,
+        # so the frontend can't sort it locally — it has to ask the server.
+        if sort_by and sort_by not in ("server_received_at", "serial_no", "enumerator_name", "status"):
+            order_col = Submission.data_json[sort_by].astext
+            query = query.order_by(order_col.desc() if sort_dir == "desc" else order_col.asc())
+        else:
+            query = query.order_by(Submission.server_received_at.desc())
+        rows = query.offset((page - 1) * page_size).limit(page_size).all()
 
         # Build form title + schema lookup for this page's form_ids (schema needed
         # to decrypt is_identifier fields before returning data_json).
@@ -195,6 +215,7 @@ def list_submissions(
                     "enumerator_id": str(s.enumerator_id) if s.enumerator_id else None,
                     "enumerator_name": name or "Unknown",
                     "respondent": _row_respondent(s),
+                    **({"answer_value": (s.data_json or {}).get(answer_field)} if answer_field else {}),
                     "status": s.status,
                     "serial_no": s.serial_no,
                     "duplicate_suspect": bool((s.data_json or {}).get("_duplicate_suspect") == "true" or (s.data_json or {}).get("_duplicate_suspect") is True),
@@ -804,14 +825,13 @@ def _recommend_keep(subs: list[Submission]) -> str:
 def _identifier_fields(form_schema: dict) -> list[str]:
     """Field names marked is_identifier=True in the form schema (Form Builder)
     — together they form a composite 'respondent identifier' key."""
-    from app.api.routes.export import _field_key
+    from app.api.routes.export import _field_key, _iter_schema_fields
     names = []
-    for section in (form_schema or {}).get("sections", []):
-        for f in section.get("fields", []):
-            if f.get("is_identifier"):
-                name = _field_key(f)
-                if name:
-                    names.append(name)
+    for f in _iter_schema_fields(form_schema):
+        if f.get("is_identifier"):
+            name = _field_key(f)
+            if name:
+                names.append(name)
     return names
 
 
@@ -919,16 +939,15 @@ def _respondent_fields(form_schema: dict, identifier_fields: list[str]) -> list[
     respondent") in the label — name-only matching misses those entirely."""
     if identifier_fields:
         return identifier_fields
-    from app.api.routes.export import _field_key
+    from app.api.routes.export import _field_key, _iter_schema_fields
     names = []
-    for section in (form_schema or {}).get("sections", []):
-        for f in section.get("fields", []):
-            if f.get("type") == "note":
-                continue
-            name = _field_key(f)
-            label = f.get("label") or ""
-            if name and (_RESPONDENT_KEY_RE.search(name) or _RESPONDENT_KEY_RE.search(label)):
-                names.append(name)
+    for f in _iter_schema_fields(form_schema):
+        if f.get("type") == "note":
+            continue
+        name = _field_key(f)
+        label = f.get("label") or ""
+        if name and (_RESPONDENT_KEY_RE.search(name) or _RESPONDENT_KEY_RE.search(label)):
+            names.append(name)
     return names
 
 
@@ -1800,6 +1819,15 @@ def edit_submission_data(
     sub.data_json = encrypt_identifiers_for_form_id(
         db, user["tenant_id"], sub.form_id, mask_aadhaar_in_data(body.data_json)
     )
+    # The edit form always renders the form's *current* schema, so the answers just
+    # saved (including any question added after this submission was first collected)
+    # match the current version, not whatever version it was originally collected at.
+    # Bump form_version so later views resolve question labels/option labels correctly
+    # instead of falling back to raw field keys and raw stored values.
+    if sub.form_id:
+        form = db.query(Form).filter(Form.id == sub.form_id).first()
+        if form and form.version != sub.form_version:
+            sub.form_version = form.version
     db.commit()
     return {"id": str(sub.id), "status": "updated", "serial_no": sub.serial_no}
 

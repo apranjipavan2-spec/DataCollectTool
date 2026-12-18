@@ -3,7 +3,7 @@ import Select from '@/components/Select'
 import { Button } from '@/components/ui'
 import api, { getStoredUser } from '@/lib/api'
 import { getAllFieldsInOrder } from '@/lib/formUtils'
-import type { FormSchema } from '@/types/form'
+import type { FormSchema, FieldOption } from '@/types/form'
 
 interface Form { id: string; title: string }
 
@@ -30,8 +30,29 @@ interface CustomTable {
   title: string
   size: TableSize
   summary: ColumnSummary | null
+  /** Choice-field option codes -> their human label, so the table shows what
+   * the respondent picked, not the raw stored code (e.g. "yes" not "opt_3"). */
+  options?: FieldOption[]
   loading: boolean
   error: string
+}
+
+/** value stored in data_json -> the label a respondent actually saw for it. */
+function categoryLabel(value: string, options?: FieldOption[]): string {
+  if (!options?.length) return value
+  return options.find(o => o.value === value)?.label ?? value
+}
+
+/** Metadata columns (status, enumerator_name, form_title) have no schema —
+ * only a real question field on a specific form can have choice options. */
+async function fetchFieldOptions(formId: string, field: string): Promise<FieldOption[] | undefined> {
+  if (!formId) return undefined
+  try {
+    const { data } = await api.get(`/forms/${formId}`)
+    const schema: FormSchema = data.json_schema
+    const f = getAllFieldsInOrder(schema?.sections || []).find(f => f.name === field)
+    return f?.options
+  } catch { return undefined }
 }
 
 /** Only this subset is persisted — `summary` is always refetched live on
@@ -107,8 +128,11 @@ export default function CustomTablesTab({ forms }: { forms: Form[] }) {
     try {
       const params: Record<string, string> = { field: t.field }
       if (t.formId) params.form_id = t.formId
-      const { data } = await api.get<ColumnSummary>('/submissions/column-summary', { params })
-      return { ...t, summary: data, loading: false, error: '' }
+      const [{ data }, options] = await Promise.all([
+        api.get<ColumnSummary>('/submissions/column-summary', { params }),
+        fetchFieldOptions(t.formId, t.field),
+      ])
+      return { ...t, summary: data, options, loading: false, error: '' }
     } catch (e: any) {
       return { ...t, loading: false, error: e.response?.data?.detail || 'Failed to load summary' }
     }
@@ -280,7 +304,7 @@ export default function CustomTablesTab({ forms }: { forms: Form[] }) {
                             const pct = t.summary!.total_rows > 0 ? Math.round((c.count / t.summary!.total_rows) * 1000) / 10 : 0
                             return (
                               <tr key={c.value} className="border-b border-catalan-border hover:bg-catalan-hover">
-                                <td className="px-3 py-2 text-catalan-text">{c.value}</td>
+                                <td className="px-3 py-2 text-catalan-text">{categoryLabel(c.value, t.options)}</td>
                                 <td className="px-3 py-2 text-right font-semibold text-catalan-primary">{c.count.toLocaleString()}</td>
                                 <td className="px-3 py-2 text-right text-catalan-textMuted">{pct}%</td>
                               </tr>

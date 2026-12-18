@@ -1,4 +1,12 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react'
+import React, { useState, useEffect, useRef, useCallback, Suspense, lazy } from 'react'
+import type { SubDetail } from '@/dashboard/Dashboard.modern'
+
+// Code-split: the admin dashboard module is large (charts, analytics, admin-only
+// panels) and must not bloat the enumerator PWA bundle just to reuse its one
+// read-only detail popup — only fetched when "View" is actually clicked.
+const SubmissionDetailModal = lazy(() =>
+  import('@/dashboard/Dashboard.modern').then(m => ({ default: m.SubmissionDetailModal }))
+)
 import { useSearchParams } from 'react-router-dom'
 import api, { getStoredUser } from '@/lib/api'
 import { homeForRole } from '@/auth/RequireAuth'
@@ -103,7 +111,7 @@ interface Schedule {
   program_context: { scheme_name?: string; program_name: string; participant_type_name?: string } | null
   location_context: { district?: string; block?: string; village?: string } | null
 }
-interface HistorySubmission { id: string; form_title: string; status: string; server_received_at: string | null; submitted_at: string | null; beneficiary_name: string | null; location: string | null; serial_no?: number | null; local_created_at?: string | null; data_json?: Record<string, unknown> }
+interface HistorySubmission { id: string; form_title: string; status: string; server_received_at: string | null; submitted_at: string | null; beneficiary_name: string | null; respondent?: string | null; location: string | null; serial_no?: number | null; local_created_at?: string | null; data_json?: Record<string, unknown> }
 interface LocationOption { id: string; district: string; block: string; village: string }
 
 interface DraftEntry {
@@ -141,6 +149,9 @@ export default function FieldApp() {
   const [retryingMedia, setRetryingMedia] = useState(false)
   const [myHistory, setMyHistory] = useState<HistorySubmission[]>([])
   const [loadingHistory, setLoadingHistory] = useState(false)
+  const [detailSub, setDetailSub] = useState<SubDetail | null>(null)
+  const [detailFormTitle, setDetailFormTitle] = useState('')
+  const [detailLoading, setDetailLoading] = useState(false)
   const [lowStorage, setLowStorage] = useState(false)
   // iOS Safari (not installed to home screen) can evict IndexedDB/OPFS under
   // storage pressure — a real risk to unsynced offline submissions. Detect
@@ -501,6 +512,20 @@ export default function FieldApp() {
       setMyHistory([])
     } finally {
       setLoadingHistory(false)
+    }
+  }
+
+  const openSubmissionDetail = async (s: HistorySubmission) => {
+    setDetailFormTitle(s.form_title)
+    setDetailLoading(true)
+    try {
+      const { data } = await api.get<SubDetail>(`/submissions/${s.id}`)
+      setDetailSub(data)
+    } catch {
+      setSyncMsg('Failed to load submission detail')
+      setTimeout(() => setSyncMsg(''), 4000)
+    } finally {
+      setDetailLoading(false)
     }
   }
 
@@ -1101,7 +1126,12 @@ export default function FieldApp() {
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {myHistory.map((s) => {
-              const beneficiary = extractBeneficiaryName(s.data_json)
+              // Prefer the server-resolved identifier (the form's own
+              // is_identifier fields, joined — handles forms with several
+              // identifiers, e.g. "household ID · respondent name"). The local
+              // guess-a-name-field heuristic is only a last resort for forms
+              // with no identifier fields configured at all.
+              const beneficiary = s.respondent || extractBeneficiaryName(s.data_json)
               return (
               <div key={s.id} className="bg-catalan-surface border border-catalan-border rounded-xl p-4 flex flex-col gap-3">
                 <div className="flex justify-between items-start gap-2">
@@ -1125,15 +1155,37 @@ export default function FieldApp() {
                     {s.status ?? 'pending'}
                   </span>
                 </div>
-                <button
-                  onClick={() => openEdit(s)}
-                  className="w-full text-xs px-3 py-2 rounded-lg border border-catalan-primary/40 text-catalan-primary hover:bg-catalan-primary/10 transition-colors font-medium"
-                >
-                  <EmojiIcon e="✏" /> Edit
-                </button>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => openSubmissionDetail(s)}
+                    className="flex-1 text-xs px-3 py-2 rounded-lg border border-catalan-border text-catalan-textMuted hover:bg-catalan-hover transition-colors font-medium"
+                  >
+                    <EmojiIcon e="👁" /> View
+                  </button>
+                  <button
+                    onClick={() => openEdit(s)}
+                    className="flex-1 text-xs px-3 py-2 rounded-lg border border-catalan-primary/40 text-catalan-primary hover:bg-catalan-primary/10 transition-colors font-medium"
+                  >
+                    <EmojiIcon e="✏" /> Edit
+                  </button>
+                </div>
               </div>
             )})}
           </div>
+        )}
+        {detailLoading && (
+          <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center text-white text-sm">Loading…</div>
+        )}
+        {detailSub && (
+          <Suspense fallback={null}>
+            <SubmissionDetailModal
+              sub={detailSub}
+              forms={[{ id: detailSub.form_id, title: detailFormTitle, version: Number(detailSub.form_version) || 1, status: 'active', updated_at: '' }]}
+              isEnumerator
+              onClose={() => setDetailSub(null)}
+              onFlag={async () => {}}
+            />
+          </Suspense>
         )}
       </SubPage>
     )
