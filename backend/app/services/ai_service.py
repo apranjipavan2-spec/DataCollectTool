@@ -80,13 +80,15 @@ async def _call_llm(cfg: dict, prompt: str) -> str:
             import asyncio
             import google.generativeai as genai
             genai.configure(api_key=key)
-            m = genai.GenerativeModel(model or 'gemini-1.5-pro')
+            # gemini-1.5-pro/gemini-2.0-flash are both shut down by Google as of
+            # 2026 — gemini-helium is the current permanently-free default.
+            m = genai.GenerativeModel(model or 'gemini-helium')
             r = await asyncio.wait_for(m.generate_content_async(prompt), timeout=LLM_TIMEOUT)
             text = r.text
             meta = getattr(r, 'usage_metadata', None)
             ti = getattr(meta, 'prompt_token_count', 0) if meta else 0
             to = getattr(meta, 'candidates_token_count', 0) if meta else 0
-            _write_usage(log_ctx, provider, model or 'gemini-1.5-pro', ti, to, True)
+            _write_usage(log_ctx, provider, model or 'gemini-helium', ti, to, True)
             return text
 
         elif provider == 'deepseek':

@@ -3,10 +3,39 @@ import api, { getStoredUser } from '@/lib/api'
 import EmojiIcon from '@/components/EmojiIcon'
 import Select from '@/components/Select'
 
+function EyeIcon({ open }: { open: boolean }) {
+  return open ? (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  ) : (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8a18.77 18.77 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.77 18.77 0 0 1-2.16 3.19M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+      <line x1="1" y1="1" x2="23" y2="23" />
+    </svg>
+  )
+}
+
+// Gemini models shown as {id, label} so the free/paid status can be labeled
+// without changing the actual value sent to the API. gemini-2.0-flash,
+// gemini-1.5-pro and gemini-1.5-flash are all shut down by Google as of 2026
+// (confirmed via aistudio.google.com/docs/models — no auto-reroute) and no
+// longer callable at all, hence the switch below. Free-tier status per
+// aistudio.google.com/docs/pricing as of 2026-12-19 — only models with no
+// stated end date are listed (gemini-3.8-flash/3.6-flash excluded: free
+// only through 2026-12-31, days away as of this writing).
+const GEMINI_MODELS = [
+  { id: 'gemini-helium',          label: 'Gemini Helium (free · best quality)' },
+  { id: 'gemini-hydrogen',        label: 'Gemini Hydrogen (free)' },
+  { id: 'gemini-3.5-flash-lite',  label: 'Gemini 3.5 Flash-Lite (free)' },
+  { id: 'gemini-2.5-flash-lite',  label: 'Gemini 2.5 Flash-Lite (free)' },
+]
+
 const PROVIDERS = [
   { id: 'openai',    label: 'OpenAI',    icon: '🟢', placeholder: 'sk-…',     defaultModel: 'gpt-4o',               models: ['gpt-4o','gpt-4o-mini','gpt-4-turbo','gpt-3.5-turbo'] },
   { id: 'anthropic', label: 'Anthropic', icon: '🟠', placeholder: 'sk-ant-…', defaultModel: 'claude-sonnet-4-6',     models: ['claude-opus-4-7','claude-sonnet-4-6','claude-haiku-4-5-20251001'] },
-  { id: 'gemini',    label: 'Google',    icon: '🔵', placeholder: 'AIzaSy…',  defaultModel: 'gemini-2.0-flash',      models: ['gemini-2.0-flash','gemini-1.5-pro','gemini-1.5-flash'] },
+  { id: 'gemini',    label: 'Google',    icon: '🔵', placeholder: 'AIzaSy…',  defaultModel: 'gemini-helium',      models: GEMINI_MODELS },
   { id: 'deepseek',  label: 'DeepSeek',  icon: '🐋', placeholder: 'sk-…',     defaultModel: 'deepseek-v4-flash',     models: ['deepseek-v4-flash','deepseek-v4-pro','deepseek-chat','deepseek-reasoner'] },
 ] as const
 
@@ -217,7 +246,7 @@ function MasterAiConfig({ initial, onUpdated }: { initial: ConfigData | null; on
   const [keys, setKeys] = useState<Record<ProviderId, { apiKey: string; model: string }>>({
     openai:    { apiKey: '', model: initial?.keys?.openai?.model    || 'gpt-4o' },
     anthropic: { apiKey: '', model: initial?.keys?.anthropic?.model || 'claude-sonnet-4-6' },
-    gemini:    { apiKey: '', model: initial?.keys?.gemini?.model    || 'gemini-2.0-flash' },
+    gemini:    { apiKey: '', model: initial?.keys?.gemini?.model    || 'gemini-helium' },
     deepseek:  { apiKey: '', model: initial?.keys?.deepseek?.model  || 'deepseek-v4-flash' },
   })
   const [saving, setSaving] = useState<ProviderId | null>(null)
@@ -337,16 +366,19 @@ function MasterAiConfig({ initial, onUpdated }: { initial: ConfigData | null; on
                     type="button"
                     onClick={() => setShowKey(s => ({ ...s, [pid]: !s[pid] }))}
                     title={showKey[pid] ? 'Hide key' : 'Show key'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-catalan-textMuted hover:text-catalan-text text-sm"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-catalan-textMuted hover:text-catalan-text transition-colors"
                   >
-                    <EmojiIcon e={showKey[pid] ? '🙈' : '👁'} />
+                    <EyeIcon open={!!showKey[pid]} />
                   </button>
                 </div>
               </div>
               <div>
                 <label className="text-xs font-medium text-catalan-textMuted block mb-1">Model</label>
                 <Select className={sel} value={keys[pid].model} onChange={e => setKey(pid, 'model', e.target.value)}>
-                  {p.models.map(m => <option key={m} value={m}>{m}</option>)}
+                  {p.models.map(m => typeof m === 'string'
+                    ? <option key={m} value={m}>{m}</option>
+                    : <option key={m.id} value={m.id}>{m.label}</option>
+                  )}
                 </Select>
               </div>
             </div>

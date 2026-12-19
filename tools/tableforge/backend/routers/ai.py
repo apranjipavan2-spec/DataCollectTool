@@ -103,7 +103,7 @@ async def _call_llm(cfg: dict, prompt: str) -> str:
             client = genai.Client(api_key=key)
             r = await asyncio.to_thread(
                 client.models.generate_content,
-                model=model or "gemini-2.5-flash",
+                model=model or "gemini-helium",  # gemini-2.5-flash shut down by Google as of 2026
                 contents=prompt,
             )
             return r.text
@@ -147,11 +147,16 @@ def _validate_table_cols(table: dict, actual_cols: list) -> dict:
 
 
 AI_MODELS = {
+    # gemini-2.5-pro/flash, 2.0-flash and 1.5-flash are all shut down by
+    # Google as of 2026 (aistudio.google.com/docs/models, no auto-reroute).
+    # Current free-tier models per aistudio.google.com/docs/pricing
+    # (2026-12-19) with no stated end date — gemini-3.8/3.6-flash excluded,
+    # free only through 2026-12-31.
     "gemini": [
-        {"id": "gemini-2.5-flash", "name": "Gemini 2.5 Flash (fast, recommended)"},
-        {"id": "gemini-2.5-pro", "name": "Gemini 2.5 Pro (best quality)"},
-        {"id": "gemini-2.0-flash", "name": "Gemini 2.0 Flash"},
-        {"id": "gemini-1.5-flash", "name": "Gemini 1.5 Flash (legacy)"},
+        {"id": "gemini-helium", "name": "Gemini Helium (free, best quality, recommended)"},
+        {"id": "gemini-hydrogen", "name": "Gemini Hydrogen (free)"},
+        {"id": "gemini-3.5-flash-lite", "name": "Gemini 3.5 Flash-Lite (free)"},
+        {"id": "gemini-2.5-flash-lite", "name": "Gemini 2.5 Flash-Lite (free)"},
     ],
     "openai": [
         {"id": "gpt-4o", "name": "GPT-4o (recommended)"},

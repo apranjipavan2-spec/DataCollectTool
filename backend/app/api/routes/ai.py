@@ -47,7 +47,9 @@ def _logged_cfg(db: Session, user: dict, feature: str) -> dict:
 
 # ── AI Config (global — set by master_admin, visible to all) ──────────────
 
-PROVIDER_DEFAULTS = {"openai": "gpt-4o", "anthropic": "claude-sonnet-4-6", "gemini": "gemini-2.0-flash", "deepseek": "deepseek-v4-flash"}
+# gemini-2.0-flash was shut down by Google (June 2026, no auto-reroute) — gemini-helium
+# is the current permanently-free replacement (per aistudio.google.com/docs/pricing).
+PROVIDER_DEFAULTS = {"openai": "gpt-4o", "anthropic": "claude-sonnet-4-6", "gemini": "gemini-helium", "deepseek": "deepseek-v4-flash"}
 
 # Sub-processor disclosure (DPDP Rule 6 / §6.7 of the compliance plan): the
 # HQ country a provider primarily processes API traffic in. Best-public-
