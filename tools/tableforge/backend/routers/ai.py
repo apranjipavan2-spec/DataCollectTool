@@ -103,7 +103,7 @@ async def _call_llm(cfg: dict, prompt: str) -> str:
             client = genai.Client(api_key=key)
             r = await asyncio.to_thread(
                 client.models.generate_content,
-                model=model or "gemini-helium",  # gemini-2.5-flash shut down by Google as of 2026
+                model=model or "gemini-3.5-flash-lite",  # gemini-2.5-flash shut down by Google; this is its verified replacement
                 contents=prompt,
             )
             return r.text
@@ -148,15 +148,16 @@ def _validate_table_cols(table: dict, actual_cols: list) -> dict:
 
 AI_MODELS = {
     # gemini-2.5-pro/flash, 2.0-flash and 1.5-flash are all shut down by
-    # Google as of 2026 (aistudio.google.com/docs/models, no auto-reroute).
-    # Current free-tier models per aistudio.google.com/docs/pricing
-    # (2026-12-19) with no stated end date — gemini-3.8/3.6-flash excluded,
-    # free only through 2026-12-31.
+    # Google as of 2026. gemini-3.5-flash-lite is listed first and used as
+    # the default above because it's *verified*: it's the exact replacement
+    # Google's own API error names when a deprecated model is called,
+    # confirmed live against a real tenant key. gemini-helium/hydrogen are
+    # in Google's docs too but unverified on this account/SDK combination.
     "gemini": [
-        {"id": "gemini-helium", "name": "Gemini Helium (free, best quality, recommended)"},
-        {"id": "gemini-hydrogen", "name": "Gemini Hydrogen (free)"},
-        {"id": "gemini-3.5-flash-lite", "name": "Gemini 3.5 Flash-Lite (free)"},
+        {"id": "gemini-3.5-flash-lite", "name": "Gemini 3.5 Flash-Lite (free, verified working, recommended)"},
         {"id": "gemini-2.5-flash-lite", "name": "Gemini 2.5 Flash-Lite (free)"},
+        {"id": "gemini-helium", "name": "Gemini Helium (free, per Google docs — unverified)"},
+        {"id": "gemini-hydrogen", "name": "Gemini Hydrogen (free, per Google docs — unverified)"},
     ],
     "openai": [
         {"id": "gpt-4o", "name": "GPT-4o (recommended)"},

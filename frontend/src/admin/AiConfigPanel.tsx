@@ -19,23 +19,24 @@ function EyeIcon({ open }: { open: boolean }) {
 
 // Gemini models shown as {id, label} so the free/paid status can be labeled
 // without changing the actual value sent to the API. gemini-2.0-flash,
-// gemini-1.5-pro and gemini-1.5-flash are all shut down by Google as of 2026
-// (confirmed via aistudio.google.com/docs/models — no auto-reroute) and no
-// longer callable at all, hence the switch below. Free-tier status per
-// aistudio.google.com/docs/pricing as of 2026-12-19 — only models with no
-// stated end date are listed (gemini-3.8-flash/3.6-flash excluded: free
-// only through 2026-12-31, days away as of this writing).
+// gemini-1.5-pro, gemini-1.5-flash and gemini-2.5-flash/pro are all shut
+// down by Google as of 2026 — gemini-3.5-flash-lite is listed first and is
+// the default below because it's *verified*: this is the exact replacement
+// Google's own API error names when a deprecated model is called, confirmed
+// live against this tenant's own key. gemini-helium/hydrogen appear in
+// Google's docs too but aren't live-confirmed on this account/SDK, so they're
+// listed as alternatives, not the default.
 const GEMINI_MODELS = [
-  { id: 'gemini-helium',          label: 'Gemini Helium (free · best quality)' },
-  { id: 'gemini-hydrogen',        label: 'Gemini Hydrogen (free)' },
-  { id: 'gemini-3.5-flash-lite',  label: 'Gemini 3.5 Flash-Lite (free)' },
+  { id: 'gemini-3.5-flash-lite',  label: 'Gemini 3.5 Flash-Lite (free · verified working)' },
   { id: 'gemini-2.5-flash-lite',  label: 'Gemini 2.5 Flash-Lite (free)' },
+  { id: 'gemini-helium',          label: 'Gemini Helium (free, per Google docs — unverified on this account)' },
+  { id: 'gemini-hydrogen',        label: 'Gemini Hydrogen (free, per Google docs — unverified on this account)' },
 ]
 
 const PROVIDERS = [
   { id: 'openai',    label: 'OpenAI',    icon: '🟢', placeholder: 'sk-…',     defaultModel: 'gpt-4o',               models: ['gpt-4o','gpt-4o-mini','gpt-4-turbo','gpt-3.5-turbo'] },
   { id: 'anthropic', label: 'Anthropic', icon: '🟠', placeholder: 'sk-ant-…', defaultModel: 'claude-sonnet-4-6',     models: ['claude-opus-4-7','claude-sonnet-4-6','claude-haiku-4-5-20251001'] },
-  { id: 'gemini',    label: 'Google',    icon: '🔵', placeholder: 'AIzaSy…',  defaultModel: 'gemini-helium',      models: GEMINI_MODELS },
+  { id: 'gemini',    label: 'Google',    icon: '🔵', placeholder: 'AIzaSy…',  defaultModel: 'gemini-3.5-flash-lite',      models: GEMINI_MODELS },
   { id: 'deepseek',  label: 'DeepSeek',  icon: '🐋', placeholder: 'sk-…',     defaultModel: 'deepseek-v4-flash',     models: ['deepseek-v4-flash','deepseek-v4-pro','deepseek-chat','deepseek-reasoner'] },
 ] as const
 
@@ -246,7 +247,7 @@ function MasterAiConfig({ initial, onUpdated }: { initial: ConfigData | null; on
   const [keys, setKeys] = useState<Record<ProviderId, { apiKey: string; model: string }>>({
     openai:    { apiKey: '', model: initial?.keys?.openai?.model    || 'gpt-4o' },
     anthropic: { apiKey: '', model: initial?.keys?.anthropic?.model || 'claude-sonnet-4-6' },
-    gemini:    { apiKey: '', model: initial?.keys?.gemini?.model    || 'gemini-helium' },
+    gemini:    { apiKey: '', model: initial?.keys?.gemini?.model    || 'gemini-3.5-flash-lite' },
     deepseek:  { apiKey: '', model: initial?.keys?.deepseek?.model  || 'deepseek-v4-flash' },
   })
   const [saving, setSaving] = useState<ProviderId | null>(null)
@@ -260,11 +261,15 @@ function MasterAiConfig({ initial, onUpdated }: { initial: ConfigData | null; on
     setKeys(prev => ({ ...prev, [p]: { ...prev[p], [field]: val } }))
 
   const saveProvider = async (p: ProviderId) => {
-    if (!keys[p].apiKey) { setMsgs(m => ({ ...m, [p]: 'Enter an API key to save' })); return }
+    // If this provider already has a key saved, changing just the model
+    // (e.g. away from one Google has since shut down) doesn't require
+    // re-entering the key — only block the save when there's truly nothing
+    // to save (no key yet, and none on file already).
+    if (!keys[p].apiKey && !configured[p]) { setMsgs(m => ({ ...m, [p]: 'Enter an API key to save' })); return }
     setSaving(p); setMsgs(m => ({ ...m, [p]: '' }))
     try {
       await api.patch('/ai/config', {
-        provider: p, api_key: keys[p].apiKey, model: keys[p].model,
+        provider: p, api_key: keys[p].apiKey || undefined, model: keys[p].model,
         active_provider: activeProvider,
       })
       setConfigured(c => ({ ...c, [p]: true }))

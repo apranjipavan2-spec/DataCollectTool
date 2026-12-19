@@ -47,9 +47,10 @@ def _logged_cfg(db: Session, user: dict, feature: str) -> dict:
 
 # ── AI Config (global — set by master_admin, visible to all) ──────────────
 
-# gemini-2.0-flash was shut down by Google (June 2026, no auto-reroute) — gemini-helium
-# is the current permanently-free replacement (per aistudio.google.com/docs/pricing).
-PROVIDER_DEFAULTS = {"openai": "gpt-4o", "anthropic": "claude-sonnet-4-6", "gemini": "gemini-helium", "deepseek": "deepseek-v4-flash"}
+# gemini-2.0-flash/1.5-pro/2.5-flash are all shut down by Google as of 2026.
+# gemini-3.5-flash-lite is the *verified* replacement — it's the exact model
+# Google's own API error names for a deprecated-model call, confirmed live.
+PROVIDER_DEFAULTS = {"openai": "gpt-4o", "anthropic": "claude-sonnet-4-6", "gemini": "gemini-3.5-flash-lite", "deepseek": "deepseek-v4-flash"}
 
 # Sub-processor disclosure (DPDP Rule 6 / §6.7 of the compliance plan): the
 # HQ country a provider primarily processes API traffic in. Best-public-
@@ -128,6 +129,11 @@ def update_ai_config(body: dict, user: dict = Depends(require_master), db: Sessi
         cfg["keys"].setdefault(provider, {})
         cfg["keys"][provider]["api_key"] = body["api_key"]
         cfg["keys"][provider]["model"] = body.get("model") or PROVIDER_DEFAULTS.get(provider, "")
+    elif provider and body.get("model") and cfg["keys"].get(provider, {}).get("api_key"):
+        # Model-only update (e.g. switching off a model Google has since shut
+        # down) for a provider that already has a key saved — don't force
+        # re-entering the key just to change this.
+        cfg["keys"][provider]["model"] = body["model"]
     if body.get("active_provider"):
         cfg["active_provider"] = body["active_provider"]
     elif provider:
