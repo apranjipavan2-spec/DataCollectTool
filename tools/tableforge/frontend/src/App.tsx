@@ -1996,7 +1996,20 @@ export default function App() {
           loadingMsg={loadingMsg}
           uploadProgress={uploadProgress}
           fgContext={fgContext}
-          onDatasetLoaded={meta => { setDataset(meta); setError(null); }}
+          onDatasetLoaded={meta => {
+            setDataset(meta); setError(null);
+            setTables([createEmptyTable('1', 'Table 1')]);
+            setActiveTableIdx(0); setResults(new Map()); setExtraColumns([]);
+            setUndoStack([]); setRedoStack([]);
+            setActiveProjectName(null);
+            // FieldGovern imports reuse a deterministic filename per form/program
+            // (fg_form_<id>.xlsx / fg_program_<id>.xlsx), so loading the same
+            // form twice hits the same "last project for this file" hint that
+            // already works for manually re-uploaded files — surface it here too
+            // instead of always starting from a blank table.
+            const lastProjName = meta.filename ? localStorage.getItem(`tableforge_last_project_${meta.filename}`) : null;
+            setLastProjectHint(lastProjName || null);
+          }}
           error={pendingProjectData ? null : error}
           onProjectImport={(data) => {
             setPendingProjectData(data);
