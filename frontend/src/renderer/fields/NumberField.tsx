@@ -4,7 +4,12 @@ import { labelCls, hintCls, numberInputCls, fieldHintCls, requiredCls } from './
 interface Props { field: FormField; value: string; onChange: (v: string) => void }
 
 export default function NumberField({ field, value, onChange }: Props) {
-  const digitLength = field.digitLength
+  // An explicit digit-length limit always wins. Otherwise, a non-negative max
+  // (e.g. a phone-number field built as min=5999999999/max=9999999999, the
+  // common pre-existing pattern before the digit-limit field existed) implies
+  // its own digit count — once that many digits are typed, no value could be
+  // in range anyway, so cap there too instead of silently accepting overflow.
+  const digitLength = field.digitLength ?? (field.max !== undefined && field.max >= 0 ? String(Math.trunc(field.max)).length : undefined)
 
   const handleChange = (raw: string) => {
     if (!digitLength) { onChange(raw); return }
@@ -47,8 +52,8 @@ export default function NumberField({ field, value, onChange }: Props) {
           {field.max !== undefined && `Max: ${field.max}`}
         </div>
       )}
-      {digitLength !== undefined && (
-        <div className={fieldHintCls}>{typedDigits} / {digitLength} digits</div>
+      {field.digitLength !== undefined && (
+        <div className={fieldHintCls}>{typedDigits} / {field.digitLength} digits</div>
       )}
     </div>
   )

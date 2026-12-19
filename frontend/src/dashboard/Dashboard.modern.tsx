@@ -851,6 +851,8 @@ export default function Dashboard() {
   // Org settings
   const [allowEnumeratorEdit, setAllowEnumeratorEdit] = useState(true)
   const [savingEnumEdit, setSavingEnumEdit] = useState(false)
+  const [repairingVersions, setRepairingVersions] = useState(false)
+  const [repairResult, setRepairResult] = useState<number | null>(null)
   const [myTenantId, setMyTenantId] = useState('')
 
   // Per-form / per-program edit override
@@ -1008,7 +1010,10 @@ export default function Dashboard() {
       )
     } else {
       calls.push(
-        getWithRetry('/submissions/?page_size=1&slim=true').then(r => setEnumOwnTotal(r.data.total ?? 0)).catch(() => {}),
+        // Same endpoint the admin path uses — already scoped to "my own
+        // submissions only" server-side for the enumerator role, so this is
+        // just their own recent list + total, nothing extra exposed.
+        getWithRetry('/submissions/?page_size=10&slim=true').then(r => { setRecentSubmissions(r.data.items ?? []); setEnumOwnTotal(r.data.total ?? 0) }).catch(() => {}),
       )
     }
     Promise.allSettled(calls).then(results => {
@@ -2277,11 +2282,13 @@ export default function Dashboard() {
                               title="Collect data"
                               className="text-xs px-2 py-1 rounded-lg border border-catalan-primary/40 text-catalan-primary hover:bg-catalan-primary/10 transition-colors"
                             >Collect</button>
-                            <button
-                              onClick={() => { window.location.href = `/builder?id=${form.id}` }}
-                              title="Edit this form"
-                              className="text-xs px-2 py-1 rounded-lg border border-catalan-border text-catalan-textMuted hover:bg-catalan-hover transition-colors"
-                            >Edit</button>
+                            {(user.role === 'org_admin' || user.role === 'master_admin') && (
+                              <button
+                                onClick={() => { window.location.href = `/builder?id=${form.id}` }}
+                                title="Edit this form"
+                                className="text-xs px-2 py-1 rounded-lg border border-catalan-border text-catalan-textMuted hover:bg-catalan-hover transition-colors"
+                              >Edit</button>
+                            )}
                           </div>
                         </div>
                       ))}
@@ -3423,6 +3430,42 @@ export default function Dashboard() {
                       </div>
                     </div>
                   )}
+                </Card>
+              )}
+
+              {/* ── Data repair — one-time fix for pre-existing stale submissions ── */}
+              {user?.role && ['org_admin', 'master_admin'].includes(user.role) && (
+                <Card title="Data Repair">
+                  <p className="text-xs text-catalan-textMuted mb-3 leading-relaxed">
+                    If a submission was edited to fill in a question added after it was first collected (before this fix shipped), it can still show raw field codes instead of question labels. This finds submissions like that and corrects their stored version — safe to run anytime, and a no-op if there's nothing to fix.
+                  </p>
+                  <div className="flex items-center gap-3">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={repairingVersions}
+                      onClick={async () => {
+                        setRepairingVersions(true)
+                        setRepairResult(null)
+                        try {
+                          const { data } = await api.post('/submissions/repair-stale-versions')
+                          setRepairResult(data.repaired ?? 0)
+                          toast.success(`Repaired ${data.repaired ?? 0} submission${data.repaired === 1 ? '' : 's'}`)
+                        } catch {
+                          toast.error('Repair failed — try again')
+                        } finally {
+                          setRepairingVersions(false)
+                        }
+                      }}
+                    >
+                      {repairingVersions ? 'Repairing…' : 'Fix stale submissions'}
+                    </Button>
+                    {repairResult !== null && (
+                      <span className="text-xs text-catalan-textMuted">
+                        {repairResult === 0 ? 'Nothing to fix.' : `Fixed ${repairResult} submission${repairResult === 1 ? '' : 's'}.`}
+                      </span>
+                    )}
+                  </div>
                 </Card>
               )}
 

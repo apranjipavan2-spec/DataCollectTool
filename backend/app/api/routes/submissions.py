@@ -1832,6 +1832,58 @@ def edit_submission_data(
     return {"id": str(sub.id), "status": "updated", "serial_no": sub.serial_no}
 
 
+@router.post("/repair-stale-versions")
+def repair_stale_versions(user: dict = Depends(require_org_admin), db: Session = Depends(get_db)):
+    """One-time data repair for submissions edited before the fix above existed.
+
+    Before that fix, editing an old submission to answer a question added
+    later saved the new answer into data_json but never updated form_version
+    — so every later view resolved labels against the WRONG (too-old) schema
+    snapshot and fell back to showing raw field codes/values for exactly the
+    answers that had been added. This repairs those submissions retroactively:
+    if a submission's data_json has a key its recorded form_version's schema
+    doesn't know about, but the form's CURRENT schema does, bump form_version
+    to current (the schema whose field set actually matches what's stored).
+    Safe to run repeatedly — a no-op for submissions that are already correct.
+    """
+    from app.api.routes.export import _all_schema_field_names
+    from app.models.form_version import FormVersion
+
+    forms = db.query(Form).filter(Form.tenant_id == user["tenant_id"]).all()
+    repaired = 0
+    for form in forms:
+        current_fields = set(_all_schema_field_names(form.json_schema or {}))
+        subs = db.query(Submission).filter(
+            Submission.form_id == form.id,
+            Submission.tenant_id == user["tenant_id"],
+            Submission.form_version != form.version,
+        ).all()
+        if not subs:
+            continue
+        version_field_cache: dict[int, set] = {}
+        for sub in subs:
+            if not isinstance(sub.data_json, dict):
+                continue
+            data_keys = {k for k in sub.data_json if not k.startswith("_")}
+            if sub.form_version not in version_field_cache:
+                fv = db.query(FormVersion).filter(
+                    FormVersion.form_id == form.id, FormVersion.version == sub.form_version,
+                ).first()
+                version_field_cache[sub.form_version] = (
+                    set(_all_schema_field_names(fv.json_schema)) if fv and fv.json_schema else set()
+                )
+            recorded_fields = version_field_cache[sub.form_version]
+            unknown_to_recorded = data_keys - recorded_fields
+            # Only repair when the current schema actually explains those extra
+            # keys — otherwise this isn't version drift, just genuinely unknown
+            # data, and bumping the version would mislabel it as something it isn't.
+            if unknown_to_recorded and unknown_to_recorded.issubset(current_fields):
+                sub.form_version = form.version
+                repaired += 1
+    db.commit()
+    return {"repaired": repaired}
+
+
 # ── Serial number — master_admin only ────────────────────────────────────────
 
 @router.patch("/{submission_id}/serial-no")

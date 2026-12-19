@@ -149,6 +149,7 @@ export default function FieldApp() {
   const [retryingMedia, setRetryingMedia] = useState(false)
   const [myHistory, setMyHistory] = useState<HistorySubmission[]>([])
   const [loadingHistory, setLoadingHistory] = useState(false)
+  const [historyError, setHistoryError] = useState('')
   const [detailSub, setDetailSub] = useState<SubDetail | null>(null)
   const [detailFormTitle, setDetailFormTitle] = useState('')
   const [detailLoading, setDetailLoading] = useState(false)
@@ -505,11 +506,15 @@ export default function FieldApp() {
 
   const loadHistory = async () => {
     setLoadingHistory(true)
+    setHistoryError('')
     try {
       const { data } = await api.get('/submissions/?page_size=50')
       setMyHistory(data.items ?? data.submissions ?? [])
     } catch {
-      setMyHistory([])
+      // Previously swallowed silently into an empty list, which looked
+      // identical to "you really have zero submissions" — showing a real
+      // error (with a retry) instead of a false "no submissions yet".
+      setHistoryError("Couldn't load your submissions — check your connection.")
     } finally {
       setLoadingHistory(false)
     }
@@ -1118,6 +1123,12 @@ export default function FieldApp() {
         )}
         {loadingHistory ? (
           <div className="text-center py-12 text-catalan-textMuted text-sm">Loading…</div>
+        ) : historyError ? (
+          <div className="text-center py-16">
+            <div className="text-5xl mb-4"><EmojiIcon e="⚠" /></div>
+            <p className="text-catalan-textMuted mb-3">{historyError}</p>
+            <Button onClick={loadHistory} size="sm">Retry</Button>
+          </div>
         ) : myHistory.length === 0 ? (
           <div className="text-center py-16">
             <div className="text-5xl mb-4"><EmojiIcon e="📭" /></div>
