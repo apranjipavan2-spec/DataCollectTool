@@ -222,6 +222,7 @@ function MasterAiConfig({ initial, onUpdated }: { initial: ConfigData | null; on
   })
   const [saving, setSaving] = useState<ProviderId | null>(null)
   const [msgs, setMsgs] = useState<Record<string, string>>({})
+  const [showKey, setShowKey] = useState<Record<string, boolean>>({})
   const [configured, setConfigured] = useState<Record<string, boolean>>(
     Object.fromEntries(PROVIDERS.map(p => [p.id, initial?.keys?.[p.id]?.configured ?? false]))
   )
@@ -312,9 +313,19 @@ function MasterAiConfig({ initial, onUpdated }: { initial: ConfigData | null; on
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="text-xs font-medium text-catalan-textMuted block mb-1">API Key</label>
-                <input type="password" className={inp} value={keys[pid].apiKey}
-                  onChange={e => setKey(pid, 'apiKey', e.target.value)}
-                  placeholder={configured[pid] ? '••••••• (leave blank to keep)' : p.placeholder} />
+                <div className="relative">
+                  <input type={showKey[pid] ? 'text' : 'password'} className={`${inp} pr-9 w-full`} value={keys[pid].apiKey}
+                    onChange={e => setKey(pid, 'apiKey', e.target.value)}
+                    placeholder={configured[pid] ? '••••••• (leave blank to keep)' : p.placeholder} />
+                  <button
+                    type="button"
+                    onClick={() => setShowKey(s => ({ ...s, [pid]: !s[pid] }))}
+                    title={showKey[pid] ? 'Hide key' : 'Show key'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-catalan-textMuted hover:text-catalan-text text-sm"
+                  >
+                    <EmojiIcon e={showKey[pid] ? '🙈' : '👁'} />
+                  </button>
+                </div>
               </div>
               <div>
                 <label className="text-xs font-medium text-catalan-textMuted block mb-1">Model</label>
