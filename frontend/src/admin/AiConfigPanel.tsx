@@ -272,20 +272,36 @@ function MasterAiConfig({ initial, onUpdated }: { initial: ConfigData | null; on
 
       {/* Active provider picker */}
       <div>
-        <div className="text-xs font-semibold text-catalan-textMuted uppercase tracking-wide mb-2">Active Provider</div>
-        <div className="flex gap-3">
-          {PROVIDERS.map(p => (
-            <button key={p.id} onClick={() => setActive(p.id as ProviderId)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border transition-all ${
-                activeProvider === p.id
-                  ? 'border-catalan-primary bg-catalan-primary/10 text-catalan-primary'
-                  : 'border-catalan-border text-catalan-textMuted hover:border-catalan-primary/40'
-              }`}>
-              <span><EmojiIcon e={p.icon} /></span>
-              <span>{p.label}</span>
-              {configured[p.id] && <span className="text-green-500 text-xs">●</span>}
-            </button>
-          ))}
+        <div className="text-xs font-semibold text-catalan-textMuted uppercase tracking-wide mb-1">Active Provider</div>
+        <p className="text-xs text-catalan-textMuted mb-2">
+          Click a provider to switch — only providers with a saved key below can be made active.
+        </p>
+        <div className="flex gap-3 flex-wrap">
+          {PROVIDERS.map(p => {
+            const isActive = activeProvider === p.id
+            const canActivate = configured[p.id as ProviderId]
+            return (
+              <button
+                key={p.id}
+                onClick={() => canActivate && setActive(p.id as ProviderId)}
+                disabled={!canActivate}
+                title={canActivate ? `Make ${p.label} the active provider` : `Save a ${p.label} key below first`}
+                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border-2 transition-all ${
+                  isActive
+                    ? 'border-catalan-primary bg-catalan-primary/10 text-catalan-primary'
+                    : canActivate
+                    ? 'border-catalan-border text-catalan-text cursor-pointer hover:border-catalan-primary hover:bg-catalan-primary/5'
+                    : 'border-catalan-border/40 text-catalan-textMuted/50 cursor-not-allowed'
+                }`}>
+                <span className={`w-3.5 h-3.5 rounded-full border-2 flex-shrink-0 ${
+                  isActive ? 'border-catalan-primary bg-catalan-primary' : 'border-catalan-textMuted/40'
+                }`} />
+                <span><EmojiIcon e={p.icon} /></span>
+                <span>{p.label}</span>
+                {canActivate && !isActive && <span className="text-green-500 text-xs">●</span>}
+              </button>
+            )
+          })}
         </div>
         {msgs.active && <p className="text-xs text-green-500 mt-1">{msgs.active}</p>}
       </div>
@@ -340,6 +356,12 @@ function MasterAiConfig({ initial, onUpdated }: { initial: ConfigData | null; on
                 className="px-4 py-2 bg-catalan-primary text-catalan-bg rounded-lg text-sm font-semibold hover:opacity-90 disabled:opacity-40 transition-opacity">
                 {saving === pid ? 'Saving…' : `Save ${p.label} Key`}
               </button>
+              {configured[pid] && activeProvider !== pid && (
+                <button onClick={() => setActive(pid)}
+                  className="px-3 py-2 rounded-lg text-sm font-medium border border-catalan-border text-catalan-textMuted hover:border-catalan-primary hover:text-catalan-primary transition-colors">
+                  Set as Active
+                </button>
+              )}
               {msgs[pid] && (
                 <span className={`text-sm ${msgs[pid].startsWith('✅') ? 'text-green-500' : 'text-catalan-error'}`}>
                   {msgs[pid]}
