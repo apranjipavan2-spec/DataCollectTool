@@ -70,6 +70,14 @@ export default function FormBuilder() {
   const [draft, setDraft]                 = useState<FormDraft | null>(null)
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout>>()
   const isInitRef        = useRef(true)
+  // The schema object as last loaded/saved from the server — a real edit
+  // always produces a NEW schema object (immutable updates throughout this
+  // file), so comparing by reference tells "actually edited" apart from
+  // "just opened/saved, nothing changed yet". isInitRef alone can't do this:
+  // by the time the user navigates away (unmount), isInitRef is always
+  // already false, so the old flush-on-leave logic saved a "draft" on every
+  // visit even with zero edits, which then falsely flagged as unsaved later.
+  const baselineSchemaRef = useRef<FormSchema | null>(null)
   // ── Undo/redo ─────────────────────────────────────────────────────────────
   const undoStackRef     = useRef<FormSchema[]>([])
   const redoStackRef     = useRef<FormSchema[]>([])
@@ -207,6 +215,7 @@ export default function FormBuilder() {
         .then(({ data }) => {
           const loaded: FormSchema = data.json_schema ?? data
           setSchema(loaded)
+          baselineSchemaRef.current = loaded
           setFormId(formIdFromUrl)
           setRetentionDays(data.retention_days ?? null)
           setSelectedSection(loaded.sections[0]?.id ?? '')
@@ -214,8 +223,14 @@ export default function FormBuilder() {
           // Unsaved local edits from a prior session (crash, stale-chunk reload,
           // closed tab before Save) survive in localStorage. A save clears the
           // draft, so a lingering one means real unsaved changes — offer to restore.
+          // Self-heal stray drafts written by the bug fixed above (every visit
+          // used to write a "draft" identical to the server, even with zero
+          // edits) — only show the banner if it's actually different content.
           const localDraft = loadFormDraft(formIdFromUrl)
-          if (localDraft && localDraft.schema?.sections?.length) setDraft(localDraft)
+          if (localDraft && localDraft.schema?.sections?.length) {
+            if (JSON.stringify(localDraft.schema) !== JSON.stringify(loaded)) setDraft(localDraft)
+            else clearFormDraft(formIdFromUrl)
+          }
         })
         .catch(err => setFormLoadError(err.response?.data?.detail ?? 'Failed to load form'))
         .finally(() => {
@@ -228,16 +243,18 @@ export default function FormBuilder() {
           setTimeout(() => { isInitRef.current = false }, 0)
         })
     } else {
+      baselineSchemaRef.current = schema
       const saved = loadFormDraft(null)
       if (saved && saved.schema?.sections?.length) setDraft(saved)
       isInitRef.current = false
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [formIdFromUrl])
 
   // ── Auto-save draft ───────────────────────────────────────────────────────
   latestRef.current = { schema, formId }
   useEffect(() => {
-    if (isInitRef.current || formLoading) return
+    if (formLoading || schema === baselineSchemaRef.current) return
     clearTimeout(autoSaveTimerRef.current)
     autoSaveTimerRef.current = setTimeout(() => saveFormDraft(schema, formId), 2000)
     return () => clearTimeout(autoSaveTimerRef.current)
@@ -249,7 +266,11 @@ export default function FormBuilder() {
   // so "clicking something else" can never drop the latest edits.
   useEffect(() => {
     const flush = () => {
-      if (isInitRef.current || !latestRef.current.schema) return
+      // Reference-equal to the last loaded/saved schema means nothing was
+      // actually edited — don't write a "draft" that's identical to the
+      // server, which would falsely flag as unsaved the next time this form
+      // is opened even though the user never changed anything.
+      if (!latestRef.current.schema || latestRef.current.schema === baselineSchemaRef.current) return
       saveFormDraft(latestRef.current.schema, latestRef.current.formId)
     }
     const onHide = () => { if (document.visibilityState === 'hidden') flush() }
@@ -575,11 +596,15 @@ export default function FormBuilder() {
     try {
       if (formId) {
         const { data } = await api.put(`/forms/${formId}`, { title: schema.title, json_schema: schema })
-        setSchema(s => ({ ...s, version: data.version }))
+        const saved = { ...schema, version: data.version }
+        setSchema(saved)
+        baselineSchemaRef.current = saved
       } else {
         const { data } = await api.post('/forms/', { title: schema.title, json_schema: schema })
         setFormId(data.id)
-        setSchema(s => ({ ...s, version: data.version }))
+        const saved = { ...schema, version: data.version }
+        setSchema(saved)
+        baselineSchemaRef.current = saved
       }
       setSaved(true)
       clearFormDraft(formId)

@@ -507,17 +507,25 @@ export default function FieldApp() {
   const loadHistory = async () => {
     setLoadingHistory(true)
     setHistoryError('')
-    try {
-      const { data } = await api.get('/submissions/?page_size=50')
-      setMyHistory(data.items ?? data.submissions ?? [])
-    } catch {
-      // Previously swallowed silently into an empty list, which looked
-      // identical to "you really have zero submissions" — showing a real
-      // error (with a retry) instead of a false "no submissions yet".
-      setHistoryError("Couldn't load your submissions — check your connection.")
-    } finally {
-      setLoadingHistory(false)
+    // A load failure is usually a brief connectivity blip (app just opened,
+    // waking from background, flaky mobile signal) — retry a couple of times
+    // before surfacing a real error, so those blips don't need a manual retry.
+    const attempts = 3
+    for (let i = 0; i < attempts; i++) {
+      try {
+        const { data } = await api.get('/submissions/?page_size=50')
+        setMyHistory(data.items ?? data.submissions ?? [])
+        setLoadingHistory(false)
+        return
+      } catch {
+        if (i < attempts - 1) await new Promise(r => setTimeout(r, 1000 * (i + 1)))
+      }
     }
+    // Previously swallowed silently into an empty list, which looked
+    // identical to "you really have zero submissions" — showing a real
+    // error (with a retry) instead of a false "no submissions yet".
+    setHistoryError("Couldn't load your submissions — check your connection.")
+    setLoadingHistory(false)
   }
 
   const openSubmissionDetail = async (s: HistorySubmission) => {
