@@ -27,7 +27,11 @@ interface Props {
   currentSections?: any[];
   currentNumberingConfig?: any;
   currentInterpretationsMap?: Record<string, string>;
-  onLoad: (tables: TableConfig[], annotationsMap?: Record<string, any[]>, extra?: Record<string, any>) => void;
+  onLoad: (tables: TableConfig[], annotationsMap?: Record<string, any[]>, extra?: Record<string, any>, projectName?: string) => void;
+  /** Fired right after a successful local save with a name — lets the parent
+   * start auto-saving future edits directly into that named project instead
+   * of the generic recovery slot, with no further "please save" prompts. */
+  onSaved?: (projectName: string) => void;
   onClose: () => void;
   currentFilename?: string;
   currentDatasetId?: string;
@@ -36,7 +40,7 @@ interface Props {
   fgContext?: FgContext | null;
 }
 
-export function ProjectManager({ currentTables, currentAnnotationsMap = {}, currentComparisonState, currentProjectFilters, currentColumnTypeOverrides = {}, currentSections = [], currentNumberingConfig, currentInterpretationsMap = {}, onLoad, onClose, currentFilename, currentDatasetId, currentRowCount, currentColCount, fgContext }: Props) {
+export function ProjectManager({ currentTables, currentAnnotationsMap = {}, currentComparisonState, currentProjectFilters, currentColumnTypeOverrides = {}, currentSections = [], currentNumberingConfig, currentInterpretationsMap = {}, onLoad, onSaved, onClose, currentFilename, currentDatasetId, currentRowCount, currentColCount, fgContext }: Props) {
   const [projects, setProjects] = useState<ProjectEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [saveName, setSaveName] = useState('');
@@ -130,7 +134,7 @@ export function ProjectManager({ currentTables, currentAnnotationsMap = {}, curr
       if (p.data.projectFilters) extra.projectFilters = p.data.projectFilters;
       if (p.data.columnTypeOverrides) extra.columnTypeOverrides = p.data.columnTypeOverrides;
       if (p.data.tableInterpretations) extra.tableInterpretations = p.data.tableInterpretations;
-      onLoad(p.data.tables, p.data.annotationsMap, extra);
+      onLoad(p.data.tables, p.data.annotationsMap, extra, p.name);
     }
   };
 
@@ -212,6 +216,7 @@ export function ProjectManager({ currentTables, currentAnnotationsMap = {}, curr
           } catch { /* non-fatal */ }
         }
         setSuccess(`Project "${saveName}" saved!\nLocation: ${savedPath}`);
+        onSaved?.(saveName.trim());
         const listRes = await fetch(`${API_BASE}/projects`, { headers: getUserHeaders() });
         const listData = await listRes.json();
         setProjects(listData.projects || []);
@@ -226,7 +231,7 @@ export function ProjectManager({ currentTables, currentAnnotationsMap = {}, curr
     } finally { setSaving(false); }
   };
 
-  const handleLoad = async (path: string) => {
+  const handleLoad = async (path: string, name?: string) => {
     try {
       const res = await fetch(`${API_BASE}/project/load?path=` + encodeURIComponent(path), { headers: getUserHeaders() });
       if (!res.ok) throw new Error('Failed to load project');
@@ -243,7 +248,7 @@ export function ProjectManager({ currentTables, currentAnnotationsMap = {}, curr
         if (data.tableInterpretations) extra.tableInterpretations = data.tableInterpretations;
         const sourceFile = data.meta?.source_file || data.source_file;
         if (sourceFile) extra.source_file = sourceFile;
-        onLoad(data.tables, data.annotationsMap, extra);
+        onLoad(data.tables, data.annotationsMap, extra, name || data.meta?.name);
       }
     } catch (e: any) {
       setError(e.message || 'Load failed');
@@ -325,7 +330,7 @@ export function ProjectManager({ currentTables, currentAnnotationsMap = {}, curr
               {lastProject && (
                 <div style={{ marginBottom: 12, padding: '8px 12px', background: 'rgba(59,130,246,0.1)', borderRadius: 6, border: '1px solid rgba(59,130,246,0.3)', fontSize: 13 }}>
                   <strong>Auto-association:</strong> Last used project for <em>{currentFilename}</em> is <strong>{lastProject.name}</strong>.{' '}
-                  <button className="btn-small" style={{ marginLeft: 8 }} onClick={() => handleLoad(lastProject.path)}>Load it</button>
+                  <button className="btn-small" style={{ marginLeft: 8 }} onClick={() => handleLoad(lastProject.path, lastProject.name)}>Load it</button>
                 </div>
               )}
               {loading ? (
@@ -373,7 +378,7 @@ export function ProjectManager({ currentTables, currentAnnotationsMap = {}, curr
                               }}>History</button>
                           ) : null}
                           <button className="btn-primary" style={{ padding: '4px 12px', fontSize: 12 }}
-                            onClick={() => handleLoad(p.path)}>Load</button>
+                            onClick={() => handleLoad(p.path, p.name)}>Load</button>
                         </div>
                       </div>
                       {expandedVersions[p.path] && (
@@ -403,7 +408,7 @@ export function ProjectManager({ currentTables, currentAnnotationsMap = {}, curr
                                 onClick={async () => {
                                   try {
                                     await rollbackProject(p.path, i);
-                                    await handleLoad(p.path);
+                                    await handleLoad(p.path, p.name);
                                   } catch (e: any) {
                                     setError(e.message || 'Rollback failed');
                                   }

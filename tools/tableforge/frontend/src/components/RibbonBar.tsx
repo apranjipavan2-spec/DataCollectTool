@@ -16,7 +16,7 @@ interface Props {
   onColumnTypeChange?: (column: string, newType: string) => void;
   projectFilterCount?: number;   // number of active project-level filters
   fgContext?: FgContext | null;  // FieldGovern account → per-user saved projects
-  onLoadProject?: (tables: TableConfig[], annotationsMap?: Record<string, any[]>, extra?: Record<string, any>) => void;
+  onLoadProject?: (tables: TableConfig[], annotationsMap?: Record<string, any[]>, extra?: Record<string, any>, projectName?: string) => void;
 }
 
 type TabKey = 'home' | 'insert' | 'data' | 'statistics' | 'format' | 'ai-smart';
@@ -285,7 +285,7 @@ interface FgProjectEntry {
 function ImportDropdownBtn({ onAction, fgContext, onLoadProject }: {
   onAction: (action: string) => void;
   fgContext?: FgContext | null;
-  onLoadProject?: (tables: TableConfig[], annotationsMap?: Record<string, any[]>, extra?: Record<string, any>) => void;
+  onLoadProject?: (tables: TableConfig[], annotationsMap?: Record<string, any[]>, extra?: Record<string, any>, projectName?: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [projects, setProjects] = useState<FgProjectEntry[]>([]);
@@ -336,7 +336,7 @@ function ImportDropdownBtn({ onAction, fgContext, onLoadProject }: {
       if (p.data.comparisonState) extra.comparisonState = p.data.comparisonState;
       if (p.data.projectFilters) extra.projectFilters = p.data.projectFilters;
       if (p.data.columnTypeOverrides) extra.columnTypeOverrides = p.data.columnTypeOverrides;
-      onLoadProject(p.data.tables, p.data.annotationsMap, extra);
+      onLoadProject(p.data.tables, p.data.annotationsMap, extra, p.name);
     } else {
       onAction('projects');  // fall back to the full manager
     }
@@ -476,7 +476,7 @@ function HomeRibbon({ table, dataset, result, onAction, onUpdate, projectFilterC
   onAction: (action: string) => void; onUpdate: (update: Partial<TableConfig>) => void;
   projectFilterCount?: number;
   fgContext?: FgContext | null;
-  onLoadProject?: (tables: TableConfig[], annotationsMap?: Record<string, any[]>, extra?: Record<string, any>) => void;
+  onLoadProject?: (tables: TableConfig[], annotationsMap?: Record<string, any[]>, extra?: Record<string, any>, projectName?: string) => void;
 }) {
   const [openDrop, setOpenDrop] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);

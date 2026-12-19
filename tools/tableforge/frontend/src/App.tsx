@@ -315,12 +315,18 @@ export default function App() {
   const [showProjectFilterPanel, setShowProjectFilterPanel] = useState(false);
   const [projectFilters, setProjectFilters] = useState<Record<string, string[]>>({});
   const projectFiltersRef = useRef<Record<string, string[]>>({});
+  const activeProjectNameRef = useRef<string | null>(null);
   // Mirror of columnTypeOverrides so async tabulation always reads the latest
   // value without a stale closure (used to keep multi_choice across reloads).
   const columnTypeOverridesRef = useRef<Record<string, string>>({});
   const [statEditConfig, setStatEditConfig] = useState<{ columns: string[]; alpha: number; analysisFilters: Record<string, string[]>; useProjectFilter: boolean } | null>(null);
   const [isDirty, setIsDirty] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // The currently open/named project (set on load, or right after its first
+  // explicit save) — while set, autosave writes straight into this project
+  // (versioned server-side) instead of the generic recovery slot, so working
+  // on an already-saved table never prompts to save again.
+  const [activeProjectName, setActiveProjectName] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [lastProjectHint, setLastProjectHint] = useState<string | null>(null);
   const [pendingProjectData, setPendingProjectData] = useState<any>(null);
@@ -356,7 +362,7 @@ export default function App() {
   // session could go unsaved for days with nothing on screen to show for it.
   const runAutosave = useCallback(() => {
     if (!dataset) return;
-    saveProject('__autosave__', {
+    saveProject(activeProjectName || '__autosave__', {
       tables, annotationsMap, comparisonState,
       projectFilters: projectFiltersRef.current,
       columnTypeOverrides, sections, numberingConfig, tableInterpretations,
@@ -367,7 +373,7 @@ export default function App() {
     }).catch(() => {
       setSaveError('Not saved — check your connection or log in again. Your current work stays on this screen.');
     });
-  }, [dataset, tables, annotationsMap, comparisonState, columnTypeOverrides, sections, numberingConfig, tableInterpretations]);
+  }, [dataset, tables, annotationsMap, comparisonState, columnTypeOverrides, sections, numberingConfig, tableInterpretations, activeProjectName]);
 
   // Debounced immediate autosave for project filters (otherwise they only hit
   // disk on the 5-minute interval and reload-in-under-5-min loses them).
@@ -416,7 +422,7 @@ export default function App() {
         // Use the ref for projectFilters so we always autosave the latest value
         // (the interval closure captures other state at effect-setup time, but
         // projectFilters can change without the deps array refreshing).
-        saveProject('__autosave__', { tables, annotationsMap, comparisonState, projectFilters: projectFiltersRef.current, columnTypeOverrides, sections, numberingConfig, tableInterpretations, dataset_id: dataset?.dataset_id, source_file: dataset ? { filename: dataset.filename, dataset_id: dataset.dataset_id, row_count: dataset.row_count, col_count: dataset.columns?.length } : undefined }).then(() => {
+        saveProject(activeProjectNameRef.current || '__autosave__', { tables, annotationsMap, comparisonState, projectFilters: projectFiltersRef.current, columnTypeOverrides, sections, numberingConfig, tableInterpretations, dataset_id: dataset?.dataset_id, source_file: dataset ? { filename: dataset.filename, dataset_id: dataset.dataset_id, row_count: dataset.row_count, col_count: dataset.columns?.length } : undefined }).then(() => {
           // Update last save state and clear dirty flag
           lastSaveStateRef.current = JSON.stringify({ tables, annotationsMap, comparisonState });
           setIsDirty(false);
@@ -455,6 +461,7 @@ export default function App() {
 
   // Keep projectFiltersRef in sync so runTabulation can read the latest value
   useEffect(() => { projectFiltersRef.current = projectFilters; }, [projectFilters]);
+  useEffect(() => { activeProjectNameRef.current = activeProjectName; }, [activeProjectName]);
   useEffect(() => { columnTypeOverridesRef.current = columnTypeOverrides; }, [columnTypeOverrides]);
 
   // Fetch column-type hints whenever the dataset (or override set) changes
@@ -595,6 +602,9 @@ export default function App() {
       setTables([createEmptyTable('1', 'Table 1')]);
       setActiveTableIdx(0); setResults(new Map()); setExtraColumns([]);
       setUndoStack([]); setRedoStack([]); setShowDataPreview(true);
+      // Fresh upload with no project loaded yet — back to the generic recovery
+      // slot until the user loads or saves a named project for this session.
+      setActiveProjectName(null);
       if (shouldShowTour()) setShowTour(true);
 
       // Check if there's a last project for this file — offer quick re-apply
@@ -1253,6 +1263,7 @@ export default function App() {
       const data = await res.json();
       if (!data.tables || !Array.isArray(data.tables)) throw new Error('Invalid project data');
 
+      if (data.meta?.name) setActiveProjectName(data.meta.name);
       if (data.annotationsMap) setAnnotationsMap(data.annotationsMap);
       if (data.comparisonState) setComparisonState(data.comparisonState);
       // Push project filters into the ref synchronously so the batch tabulation
@@ -1342,7 +1353,11 @@ export default function App() {
 
   // Apply already-fetched project data (inline tables, e.g. a FieldGovern
   // account project) into the workspace. Mirrors the ProjectManager onLoad path.
-  const handleProjectLoaded = (loadedTablesArg: TableConfig[], loadedAnnotations?: Record<string, any[]>, loadedExtra?: Record<string, any>) => {
+  const handleProjectLoaded = (loadedTablesArg: TableConfig[], loadedAnnotations?: Record<string, any[]>, loadedExtra?: Record<string, any>, loadedProjectName?: string) => {
+    // Once a named project is loaded, autosave targets that same file going
+    // forward (silently, no "please save" prompt) instead of the generic
+    // recovery slot — matches an explicit save assigning this same name below.
+    if (loadedProjectName) setActiveProjectName(loadedProjectName);
     let loadedTables = loadedTablesArg;
     if (loadedAnnotations) setAnnotationsMap(loadedAnnotations);
     if (loadedExtra?.reportTemplate) setReportTemplate(loadedExtra.reportTemplate);
@@ -1717,6 +1732,7 @@ export default function App() {
       if (!res.ok) throw new Error('Failed to load project');
       const data = await res.json();
       if (!data.tables || !Array.isArray(data.tables)) throw new Error('Invalid project data');
+      setActiveProjectName(projectName);
 
       // Check for column mismatches
       const colNames = allColumns.map(c => c.name);
@@ -3106,6 +3122,7 @@ export default function App() {
         currentDatasetId={dataset?.dataset_id} currentRowCount={dataset?.row_count} currentColCount={dataset?.columns?.length}
         currentSections={sections} currentNumberingConfig={numberingConfig} currentInterpretationsMap={tableInterpretations}
         onLoad={handleProjectLoaded}
+        onSaved={setActiveProjectName}
         onClose={() => setModal(null)} fgContext={fgContext} />}
       {/* Column Reconciliation Dialog */}
       {reconcileState && (
